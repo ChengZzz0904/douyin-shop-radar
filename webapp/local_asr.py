@@ -44,7 +44,10 @@ def run(command, timeout=180):
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f'本地转录超时（{timeout} 秒），可重试或切换本地引擎') from exc
     if result.returncode:
-        raise ValueError('本地转录失败：' + (result.stderr or result.stdout)[-600:])
+        detail = (result.stderr or result.stdout)[-600:]
+        if 'Output file does not contain any stream' in detail or 'matches no streams' in detail:
+            raise ValueError('该视频不含音轨（静音画面），无口播可提取')
+        raise ValueError('本地转录失败：' + detail)
     return result.stdout
 
 

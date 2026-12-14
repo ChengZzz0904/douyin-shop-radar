@@ -66,6 +66,7 @@ const originalSettings = showSettings;
 showSettings = async function() {
   await originalSettings();
   replaceCollectorLinks();
+  updateWxConnection({ start: 'auto' });
 };
 replaceCollectorLinks();
 
@@ -73,15 +74,39 @@ replaceCollectorLinks();
 let accountPlatform = '';
 // Connection checks are local-only; never issue repeated account searches while waiting.
 let wxConnectionBusy = false, wxSearchBusy = false, wxPendingSearch = false;
+let wxPollTimer = null;
+function stopWxPoll() {
+  if (wxPollTimer) { clearTimeout(wxPollTimer); wxPollTimer = null; }
+}
+function shouldPollWx() {
+  const dialog = $('addDialog');
+  const searching = !!(dialog?.open && $('platform')?.value === 'channels');
+  return searching || view === 'settings';
+}
+function scheduleWxPoll(delayMs) {
+  stopWxPoll();
+  if (document.hidden || !shouldPollWx()) return;
+  wxPollTimer = setTimeout(() => {
+    wxPollTimer = null;
+    updateWxConnection({ start: 'auto' });
+  }, delayMs);
+}
+function syncWxHealthItem(data) {
+  if (data?.health_item && window.VcaHealthSync?.updateItem) {
+    window.VcaHealthSync.updateItem('channels', data.health_item);
+  }
+}
 const connectedSearch = searchWx;
 searchWx = async function() {
   if(wxSearchBusy) return;
   wxSearchBusy=true;
   try {
-    const response=await api('library/connection');
+    const response=await api('library/connection?start=auto');
+    syncWxHealthItem(response.data);
     if(!(response.data?.search_ready_clients > 0)) {
       wxPendingSearch=true;
       $('results').textContent=response.data?.message || '等待微信视频号连接，连接成功后自动搜索';
+      scheduleWxPoll(1200);
       return;
     }
     wxPendingSearch=false;
@@ -89,26 +114,52 @@ searchWx = async function() {
   } catch(error) { $('results').textContent=error.message; }
   finally { wxSearchBusy=false; }
 };
-async function updateWxConnection() {
-  if(wxConnectionBusy || document.hidden) return;
-  const dialog=$('addDialog');
-  const searching=dialog?.open && $('platform').value==='channels';
-  if(!searching && view!=='settings') {wxPendingSearch=false;return;}
-  wxConnectionBusy=true;
+async function updateWxConnection(opts) {
+  const options = (opts && typeof opts === 'object') ? opts : {};
+  const manual = !!options.manual;
+  const dialog = $('addDialog');
+  const searching = !!(dialog?.open && $('platform')?.value === 'channels');
+  if (!manual && (document.hidden || (!searching && view !== 'settings'))) {
+    if (!searching) wxPendingSearch = false;
+    stopWxPoll();
+    return;
+  }
+  if (wxConnectionBusy) return;
+  wxConnectionBusy = true;
+  if (manual && $('connectionResult')) {
+    $('connectionResult').textContent = '正在检测视频号连接…';
+  }
+  const startParam = options.start === true ? '?start=1' : (options.start === 'auto' ? '?start=auto' : '');
+  let nextDelay = 5000;
   try {
-    const response=await api('library/connection');
-    const message=response.data?.message || '正在检测视频号连接';
-    if($('connectionResult')) $('connectionResult').textContent=message;
-    if(searching && wxPendingSearch) {
-      if(response.data?.search_ready_clients > 0) await searchWx();
-      else $('results').textContent=message;
+    const response = await api('library/connection' + startParam);
+    const data = response.data || {};
+    const message = data.message || '正在检测视频号连接';
+    if ($('connectionResult')) $('connectionResult').textContent = message;
+    syncWxHealthItem(data);
+    if (searching && wxPendingSearch) {
+      if (data.search_ready_clients > 0) await searchWx();
+      else $('results').textContent = message;
     }
+    if (data.starting) nextDelay = 1200;
+    else if (!(data.search_ready_clients > 0)) nextDelay = 1500;
+    else nextDelay = 5000;
   } catch(error) {
-    if($('connectionResult')) $('connectionResult').textContent=error.message;
-  } finally {wxConnectionBusy=false;}
+    if ($('connectionResult')) $('connectionResult').textContent = error.message;
+    nextDelay = 2500;
+  } finally {
+    wxConnectionBusy = false;
+    scheduleWxPoll(nextDelay);
+  }
 }
-setInterval(updateWxConnection,5000);
-checkConnection=updateWxConnection;
+checkConnection = (opts) => updateWxConnection({ start: true, manual: true, ...(opts && typeof opts === 'object' ? opts : {}) });
+window.addEventListener('focus', () => {
+  if (shouldPollWx()) updateWxConnection({ start: 'auto' });
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && shouldPollWx()) updateWxConnection({ start: 'auto' });
+  else if (document.hidden) stopWxPoll();
+});
 const platformAccountsView = showAccounts;
 showAccounts = async function() {
   await platformAccountsView();
@@ -1476,6 +1527,7 @@ const prevPlatformChanged=platformChanged;
 platformChanged=function(){
   prevPlatformChanged();
   if($('platform').value!=='channels')wxAddMode='search';
+  else if($('addDialog')?.open)updateWxConnection({ start: 'auto' });
   setWxAddMode(wxAddMode);
 };
 const prevOpenAdd=openAdd;

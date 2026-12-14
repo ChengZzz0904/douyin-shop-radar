@@ -26,9 +26,9 @@ class DouyinProvider(PlatformProvider):
         if has_runtime and has_cookie:
             return {
                 'key': 'douyin',
-                'label': '抖音采集（F2 + Cookie）',
+                'label': '抖音主页同步',
                 'status': 'ok',
-                'summary': 'F2 运行环境就绪，已保存本机 Cookie',
+                'summary': '同步组件已就绪，已保存抖音登录 Cookie',
                 'hint': '',
                 'has_runtime': True,
                 'has_cookie': True,
@@ -36,19 +36,19 @@ class DouyinProvider(PlatformProvider):
         if not has_runtime:
             return {
                 'key': 'douyin',
-                'label': '抖音采集（F2 + Cookie）',
+                'label': '抖音主页同步',
                 'status': 'warn',
-                'summary': '尚未安装独立抖音采集环境（.venv-accounts）',
-                'hint': '如需同步抖音主页，请运行 webapp/setup_accounts.ps1 安装 F2 依赖',
+                'summary': '尚未安装抖音主页同步组件（.venv-accounts）',
+                'hint': '点击右侧一键安装，或运行 webapp/setup_accounts.ps1 后即可同步抖音主页',
                 'has_runtime': False,
                 'has_cookie': has_cookie,
             }
         return {
             'key': 'douyin',
-            'label': '抖音采集（F2 + Cookie）',
+            'label': '抖音主页同步',
             'status': 'warn',
-            'summary': 'F2 环境已就绪，尚未粘贴抖音登录 Cookie',
-            'hint': '在下方「抖音」区块粘贴浏览器 Cookie 并点击保存后即可刷新抖音账号',
+            'summary': '同步组件已就绪，尚未粘贴抖音登录 Cookie',
+            'hint': '在下方「抖音」区块粘贴浏览器 Cookie 并点击保存，即可同步抖音对标账号',
             'has_runtime': True,
             'has_cookie': False,
         }

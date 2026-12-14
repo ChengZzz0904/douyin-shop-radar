@@ -194,6 +194,50 @@ def _popen_wx_helper():
     return True
 
 
+_WX_AUTO_START_LOCK = threading.Lock()
+_WX_AUTO_START_AT = 0.0
+_WX_STARTING = False
+
+
+def is_wx_helper_starting() -> bool:
+    return bool(_WX_STARTING)
+
+
+def trigger_wx_helper_async(*, force: bool = False, only_if_wechat_running: bool = False, cooldown: float = 60.0) -> bool:
+    """Start wx_channel in a non-blocking daemon thread with cooldown protection."""
+    global _WX_AUTO_START_AT, _WX_STARTING
+    exe = WX_HELPER if WX_HELPER.exists() else app_paths.resolve_wx_helper()
+    if not exe.exists():
+        return False
+    if only_if_wechat_running:
+        from providers.channels import is_wechat_running
+        if is_wechat_running() is not True:
+            return False
+    if wx_helper_listening():
+        return False
+    now = time.monotonic()
+    with _WX_AUTO_START_LOCK:
+        if _WX_STARTING:
+            return True
+        if not force and _WX_AUTO_START_AT and (now - _WX_AUTO_START_AT) < cooldown:
+            return False
+        _WX_AUTO_START_AT = now
+        _WX_STARTING = True
+
+    def _boot():
+        global _WX_STARTING
+        try:
+            ensure_wx_helper(wait=15)
+        except Exception:
+            pass
+        finally:
+            with _WX_AUTO_START_LOCK:
+                _WX_STARTING = False
+
+    threading.Thread(target=_boot, name='vca-wx-helper', daemon=True).start()
+    return True
+
+
 def ensure_wx_helper(wait=30):
     with HELPER_LOCK:
         if wx_helper_listening():
@@ -870,18 +914,34 @@ def register(app, load_config, notes, llm, vca):
 
     @api.get('/api/library/connection')
     def connection():
-        from providers.channels import inspect_wx_live_clients
-        data = wx('/api/channels/status')
-        injection = data.get('runtime',{}).get('injection',{})
-        live_state = inspect_wx_live_clients(data)
-        data['live_clients'] = live_state['live']
-        data['wechat_running'] = live_state['wechat_running']
-        data['message'] = (
-            f"视频号已连接（{live_state['live']} 个活跃页面），可以搜索账号" if live_state['live'] > 0 else
-            '助手缺少运行权限，请重新启动项目并确认 Windows 授权提示' if injection.get('started') is False else
-            '未检测到电脑微信运行；请先打开电脑微信并点开「视频号」窗口' if live_state['wechat_running'] is False else
-            '等待视频号连接；请在电脑微信中打开「视频号」并保持窗口开启'
-        )
+        from providers.channels import probe_channels_status
+        cfg = settings()
+        start_mode = request.args.get('start', '').strip().lower()
+        probe = probe_channels_status(cfg, timeout=0.8)
+        starting = False
+        if not probe['listening']:
+            if start_mode in ('1', 'true', 'yes'):
+                starting = trigger_wx_helper_async(force=True)
+            elif start_mode == 'auto':
+                starting = trigger_wx_helper_async(force=False, only_if_wechat_running=True)
+            else:
+                starting = is_wx_helper_starting()
+            if starting:
+                msg = '正在后台启动视频号助手，请确认系统授权提示并保持微信「视频号」窗口开启…'
+                probe['message'] = msg
+                probe['health_item'] = {
+                    **probe['health_item'],
+                    'summary': '正在启动视频号助手…',
+                    'connection_message': msg,
+                }
+        data = dict(probe['raw'])
+        data['listening'] = probe['listening']
+        data['starting'] = starting
+        data['live_clients'] = probe['live_clients']
+        data['search_ready_clients'] = probe['search_ready_clients']
+        data['wechat_running'] = probe['wechat_running']
+        data['message'] = probe['message']
+        data['health_item'] = probe['health_item']
         return jsonify(ok=True, data=data)
 
     @api.get('/api/library/search')

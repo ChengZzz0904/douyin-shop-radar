@@ -666,6 +666,14 @@ def main() -> int:
             shutdown_all()
         return 0
 
+    # Warm up WeChat Channels helper in background only if desktop WeChat is already open
+    # so users don't get hit with an unnecessary UAC prompt on launch when WeChat isn't running.
+    try:
+        import accounts as _accounts
+        _accounts.trigger_wx_helper_async(force=False, only_if_wechat_running=True)
+    except Exception:
+        pass
+
     # Start Windows System Tray icon if pystray + Pillow are available
     tray_ready = False
     try:

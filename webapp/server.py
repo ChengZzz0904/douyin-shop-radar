@@ -890,6 +890,9 @@ def api_setup_run():
         return jsonify(ok=False, error=str(exc)), 400
 
 
+_FFMPEG_VERSION_CACHE: dict[str, str] = {}
+
+
 def check_environment_health() -> dict:
     import accounts as _accounts
     import asr_worker as _asr_worker
@@ -904,7 +907,7 @@ def check_environment_health() -> dict:
 
     items = []
 
-    # 1. FFmpeg
+    # 1. FFmpeg (cached per resolved binary path so repeated /api/health calls take ~0ms)
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
         try:
@@ -913,20 +916,23 @@ def check_environment_health() -> dict:
         except Exception:
             ffmpeg_bin = None
     if ffmpeg_bin:
-        ver = "可用"
-        try:
-            proc = subprocess.run(
-                [ffmpeg_bin, "-version"],
-                capture_output=True,
-                text=True,
-                timeout=2,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            first = (proc.stdout or "").splitlines()[:1]
-            if first:
-                ver = first[0].split("Copyright")[0].strip()[:64]
-        except Exception:
-            pass
+        ver = _FFMPEG_VERSION_CACHE.get(ffmpeg_bin)
+        if not ver:
+            ver = "可用"
+            try:
+                proc = subprocess.run(
+                    [ffmpeg_bin, "-version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=2,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                first = (proc.stdout or "").splitlines()[:1]
+                if first:
+                    ver = first[0].split("Copyright")[0].strip()[:64]
+            except Exception:
+                pass
+            _FFMPEG_VERSION_CACHE[ffmpeg_bin] = ver
         items.append({
             "key": "ffmpeg", "label": "FFmpeg 音视频引擎", "status": "ok",
             "summary": ver, "hint": "",

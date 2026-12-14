@@ -107,8 +107,8 @@ def setup_douyin() -> dict:
             return {'ok': False, 'msg': '创建 .venv-accounts 虚拟环境失败'}
     code, _ = _run_cmd([str(py_bin), '-m', 'pip', 'install', '--upgrade', 'pip', 'f2'], timeout=300)
     if code == 0:
-        return {'ok': True, 'msg': '抖音 F2 独立采集环境已就绪（粘贴 Cookie 后即可同步）'}
-    return {'ok': False, 'msg': '安装 f2 失败，请检查网络或手动运行 webapp/setup_accounts.ps1'}
+        return {'ok': True, 'msg': '抖音主页同步组件已就绪（粘贴 Cookie 后即可同步）'}
+    return {'ok': False, 'msg': '安装抖音主页同步组件失败，请检查网络或手动运行 webapp/setup_accounts.ps1'}
 
 
 def setup_vault(vault_path: Path) -> dict:

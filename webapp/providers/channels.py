@@ -2,8 +2,10 @@
 import ctypes
 from ctypes import wintypes
 import random
+import socket
 import sys
 import time
+from urllib.parse import urlparse
 import requests
 
 from .base import PlatformProvider
@@ -82,60 +84,168 @@ def inspect_wx_live_clients(data: dict) -> dict:
     return {'live': live, 'stale': stale, 'wechat_running': wechat_running}
 
 
+def _is_local_port_open(url: str, timeout: float = 0.2) -> bool:
+    """Fast TCP probe to avoid 1-2s Windows connection-refused retries when helper is down."""
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or '127.0.0.1'
+        port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
+    """Single authoritative fast probe shared by /api/health and /api/library/connection."""
+    wx_api = str((cfg or {}).get('wx_api') or 'http://127.0.0.1:2026').rstrip('/')
+    headers = {'X-Local-Auth': (cfg or {}).get('wx_token', '')}
+    wechat_running = is_wechat_running()
+
+    if not _is_local_port_open(wx_api, timeout=0.2):
+        if wechat_running is False:
+            summary = '未检测到电脑微信运行'
+            hint = '请先打开电脑微信并点开「视频号」，开启后将自动连接'
+            message = '未检测到电脑微信运行；请先打开电脑微信并点开「视频号」窗口'
+        else:
+            summary = '视频号助手未启动或正在初始化'
+            hint = '请确认 Windows 授权提示已点击「是」，并打开电脑微信「视频号」窗口'
+            message = '视频号助手尚未就绪；请点击「检查视频号连接」或确认系统授权提示已通过'
+        health_item = {
+            'key': 'channels',
+            'label': '微信视频号助手',
+            'status': 'warn',
+            'summary': summary,
+            'hint': hint,
+            'connection_message': message,
+        }
+        return {
+            'listening': False,
+            'live_clients': 0,
+            'stale_clients': 0,
+            'wechat_running': wechat_running,
+            'search_ready_clients': 0,
+            'message': message,
+            'health_item': health_item,
+            'raw': {},
+        }
+
+    try:
+        resp = requests.get(wx_api + '/api/channels/status', headers=headers, timeout=timeout)
+        resp.raise_for_status()
+        payload = resp.json()
+        data = payload.get('data', payload) if isinstance(payload, dict) else {}
+        if isinstance(data, dict) and isinstance(data.get('data'), dict):
+            data = data['data']
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        message = '视频号助手响应超时，正在重试连接…'
+        health_item = {
+            'key': 'channels',
+            'label': '微信视频号助手',
+            'status': 'warn',
+            'summary': '视频号助手响应缓慢，正在等待就绪',
+            'hint': '请确认电脑微信已打开「视频号」窗口，稍后将自动重连',
+            'connection_message': message,
+        }
+        return {
+            'listening': True,
+            'live_clients': 0,
+            'stale_clients': 0,
+            'wechat_running': wechat_running,
+            'search_ready_clients': 0,
+            'message': message,
+            'health_item': health_item,
+            'raw': {},
+        }
+
+    state = inspect_wx_live_clients(data)
+    injection = data.get('runtime', {}).get('injection', {}) if isinstance(data.get('runtime'), dict) else {}
+    live = int(state['live'])
+    stale = int(state['stale'])
+    wx_running = state['wechat_running']
+
+    if live > 0:
+        message = f'视频号已连接（{live} 个活跃页面），可以搜索账号'
+        health_item = {
+            'key': 'channels',
+            'label': '微信视频号助手',
+            'status': 'ok',
+            'summary': f'视频号已连接（{live} 个活跃页面）',
+            'hint': '',
+            'connection_message': message,
+        }
+    elif injection.get('started') is False:
+        message = '助手缺少运行权限，请重新启动项目并确认 Windows 授权提示'
+        health_item = {
+            'key': 'channels',
+            'label': '微信视频号助手',
+            'status': 'warn',
+            'summary': '助手缺少运行权限',
+            'hint': '请重启应用并在 Windows 系统授权提示中点击「是」',
+            'connection_message': message,
+        }
+    elif wx_running is False:
+        message = '未检测到电脑微信运行；请先打开电脑微信并点开「视频号」窗口'
+        health_item = {
+            'key': 'channels',
+            'label': '微信视频号助手',
+            'status': 'warn',
+            'summary': '助手已就绪，未检测到电脑微信运行',
+            'hint': '请先打开电脑微信并点开「视频号」，保持窗口开启后自动连接',
+            'connection_message': message,
+        }
+    elif stale > 0:
+        message = '视频号窗口已关闭或休眠；请在电脑微信中关闭后重新点开「视频号」窗口'
+        health_item = {
+            'key': 'channels',
+            'label': '微信视频号助手',
+            'status': 'warn',
+            'summary': '助手已启动，视频号窗口已关闭或休眠',
+            'hint': '请在电脑微信中关闭视频号窗口后重新点开「视频号」，并保持窗口开启后自动恢复连接',
+            'connection_message': message,
+        }
+    else:
+        message = '等待视频号连接；请在电脑微信中打开「视频号」并保持窗口开启'
+        health_item = {
+            'key': 'channels',
+            'label': '微信视频号助手',
+            'status': 'warn',
+            'summary': '助手已启动，等待电脑微信打开视频号窗口',
+            'hint': '请在电脑微信里点开「视频号」并保持开启；如已打开，请关闭视频号窗口后重新打开',
+            'connection_message': message,
+        }
+
+    return {
+        'listening': True,
+        'live_clients': live,
+        'stale_clients': stale,
+        'wechat_running': wx_running,
+        'search_ready_clients': live,
+        'message': message,
+        'health_item': health_item,
+        'raw': data,
+    }
+
+
 class ChannelsProvider(PlatformProvider):
     platform = 'channels'
     label = '微信视频号'
 
     def check_health(self, cfg: dict) -> dict:
-        wx_api = str((cfg or {}).get('wx_api') or 'http://127.0.0.1:2025').rstrip('/')
-        headers = {'X-Local-Auth': (cfg or {}).get('wx_token', '')}
-        try:
-            resp = requests.get(wx_api + '/api/channels/status', headers=headers, timeout=1.5)
-            resp.raise_for_status()
-            payload = resp.json()
-            data = payload.get('data', payload) if isinstance(payload, dict) else {}
-            if isinstance(data, dict) and isinstance(data.get('data'), dict):
-                data = data['data']
-            state = inspect_wx_live_clients(data)
-            if state['live'] > 0:
-                return {
-                    'key': 'channels',
-                    'label': '微信视频号助手',
-                    'status': 'ok',
-                    'summary': f"视频号已连接（{state['live']} 个活跃页面）",
-                    'hint': '',
-                }
-            if state['wechat_running'] is False:
-                return {
-                    'key': 'channels',
-                    'label': '微信视频号助手',
-                    'status': 'warn',
-                    'summary': '助手已就绪，未检测到电脑微信运行',
-                    'hint': '请先打开电脑微信并点开「视频号」，保持窗口开启后自动连接',
-                }
-            if state['stale'] > 0:
-                return {
-                    'key': 'channels',
-                    'label': '微信视频号助手',
-                    'status': 'warn',
-                    'summary': '助手已启动，视频号窗口已关闭或休眠',
-                    'hint': '请在电脑微信中关闭视频号窗口后重新点开「视频号」，并保持窗口开启后自动恢复连接',
-                }
-            return {
-                'key': 'channels',
-                'label': '微信视频号助手',
-                'status': 'warn',
-                'summary': '助手已启动，等待电脑微信打开视频号窗口',
-                'hint': '请在电脑微信里点开「视频号」并保持开启；如已打开，请关闭视频号窗口后重新打开',
-            }
-        except Exception:
-            return {
-                'key': 'channels',
-                'label': '微信视频号助手',
-                'status': 'warn',
-                'summary': '未检测到视频号助手监听（可选）',
-                'hint': '如需同步视频号，请确认 wx_channel 已安装并打开电脑微信视频号',
-            }
+        res = probe_channels_status(cfg, timeout=0.8)
+        item = dict(res['health_item'])
+        if not res['listening']:
+            try:
+                import accounts
+                if accounts.is_wx_helper_starting():
+                    msg = '正在后台启动视频号助手，请确认系统授权提示并保持微信「视频号」窗口开启…'
+                    item['summary'] = '正在启动视频号助手…'
+                    item['connection_message'] = msg
+            except Exception:
+                pass
+        return item
 
     def fetch_works(self, account: dict, cfg: dict, mode: str, known_ids: set,
                     max_pages, on_page) -> dict:
