@@ -1998,9 +1998,25 @@ def register(app, load_config, notes, llm, vca):
         with app.test_request_context():
             enqueue_job(aid, list(work_ids), 'smart', 'project', kind='radar-auto')
 
+    _SAMPLE_LOCK = threading.Lock()
+    _SAMPLE_STATE = {
+        'running': False,
+        'total': 0,
+        'completed': 0,
+        'queued': 0,
+        'skipped': 0,
+        'skipped_reasons': [],
+        'new_snapshots': 0,
+        'started_at': 0,
+        'finished_at': 0,
+        'message': '',
+        'error': '',
+    }
+
     @api.get('/api/analytics/radar')
     def get_velocity_radar():
-        window_hours = int(request.args.get('window_hours') or 24)
+        raw_win = request.args.get('window_hours')
+        window_hours = 168 if raw_win in (None, '') else int(raw_win)
         platform = request.args.get('platform', 'all')
         aid = request.args.get('account_id', '').strip()
         category = request.args.get('category', '').strip()
@@ -2014,6 +2030,152 @@ def register(app, load_config, notes, llm, vca):
                 limit=limit, group_by_category=group_by_category,
             )
         return jsonify(ok=True, **data)
+
+    @api.get('/api/analytics/sample/status')
+    def get_sample_status():
+        with _SAMPLE_LOCK:
+            return jsonify(ok=True, **_SAMPLE_STATE)
+
+    @api.post('/api/analytics/sample')
+    def post_analytics_sample():
+        from providers.channels import probe_channels_status
+        from providers.douyin import DouyinProvider
+
+        with _SAMPLE_LOCK:
+            if _SAMPLE_STATE['running']:
+                return jsonify(ok=True, **_SAMPLE_STATE)
+
+        body = request.get_json(silent=True) or {}
+        platform = str(body.get('platform') or 'all').strip().lower()
+        cat_filter = str(body.get('category') or '').strip()
+        sync_mode = bool(body.get('sync'))
+
+        clauses = []
+        params = []
+        if platform in ('douyin', 'channels'):
+            clauses.append('platform=?')
+            params.append(platform)
+        if cat_filter and cat_filter != 'all':
+            clauses.append("COALESCE(NULLIF(TRIM(category), ''), '未分类')=?")
+            params.append(cat_filter)
+        where = ('WHERE ' + ' AND '.join(clauses)) if clauses else ''
+        with connect() as db:
+            matched = [dict(r) for r in db.execute(f'SELECT * FROM accounts {where} ORDER BY COALESCE(starred,0) DESC, rowid DESC', params).fetchall()]
+
+        if not matched:
+            return jsonify(
+                ok=True, running=False, total=0, completed=0, queued=0, skipped=0,
+                skipped_reasons=[], new_snapshots=0,
+                message='当前筛选下暂无可采样的对标账号',
+            )
+
+        cfg = settings()
+        channels_all = [a for a in matched if a['platform'] == 'channels']
+        douyin_all = [a for a in matched if a['platform'] == 'douyin']
+        others_all = [a for a in matched if a['platform'] not in ('channels', 'douyin')]
+
+        ready = list(others_all)
+        skipped_count = 0
+        skipped_reasons = []
+
+        if channels_all:
+            ch_probe = probe_channels_status(cfg, timeout=0.8)
+            if int(ch_probe.get('search_ready_clients') or 0) > 0:
+                ready.extend(channels_all)
+            else:
+                skipped_count += len(channels_all)
+                skipped_reasons.append(f'视频号未连接活跃窗口，已跳过 {len(channels_all)} 个视频号账号')
+
+        if douyin_all:
+            has_cookie = bool(str(cfg.get('douyin_cookie') or '').strip())
+            has_rt = DouyinProvider.runtime_path().is_file()
+            if has_cookie and has_rt:
+                ready.extend(douyin_all)
+            elif not has_rt:
+                skipped_count += len(douyin_all)
+                skipped_reasons.append(f'未安装抖音同步组件，已跳过 {len(douyin_all)} 个抖音账号')
+            else:
+                skipped_count += len(douyin_all)
+                skipped_reasons.append(f'未配置抖音 Cookie，已跳过 {len(douyin_all)} 个抖音账号')
+
+        queued = []
+        already_syncing = 0
+        with LOCK:
+            for acc in ready:
+                if acc['id'] in SYNCING:
+                    already_syncing += 1
+                    continue
+                SYNCING.add(acc['id'])
+                queued.append(acc)
+        if already_syncing:
+            skipped_count += already_syncing
+            skipped_reasons.append(f'{already_syncing} 个账号正在刷新中，已跳过')
+
+        if not queued:
+            msg = '；'.join(skipped_reasons) if skipped_reasons else '暂无可立即采样的就绪账号'
+            return jsonify(
+                ok=True, running=False, total=len(matched), completed=0, queued=0,
+                skipped=skipped_count, skipped_reasons=skipped_reasons, new_snapshots=0,
+                message=msg,
+            )
+
+        started_at = int(time.time())
+        with _SAMPLE_LOCK:
+            _SAMPLE_STATE.update({
+                'running': True,
+                'total': len(matched),
+                'completed': 0,
+                'queued': len(queued),
+                'skipped': skipped_count,
+                'skipped_reasons': list(skipped_reasons),
+                'new_snapshots': 0,
+                'started_at': started_at,
+                'finished_at': 0,
+                'message': f'正在快速采样 {len(queued)} 个账号的最新作品…',
+                'error': '',
+            })
+
+        def _run_sample():
+            err_msg = ''
+            new_snaps = 0
+            try:
+                with connect() as db:
+                    before_snaps = int(db.execute('SELECT COUNT(*) FROM work_snapshots').fetchone()[0])
+                refresh_accounts(queued, 'recent', 1)
+                with connect() as db:
+                    after_snaps = int(db.execute('SELECT COUNT(*) FROM work_snapshots').fetchone()[0])
+                new_snaps = max(0, after_snaps - before_snaps)
+            except Exception as exc:
+                err_msg = str(exc)[:240]
+            finally:
+                with LOCK:
+                    for acc in queued:
+                        SYNCING.discard(acc['id'])
+                finished_at = int(time.time())
+                parts = [f'已采样 {len(queued)} 个账号']
+                if new_snaps > 0:
+                    parts.append(f'新增 {new_snaps} 条快照')
+                else:
+                    parts.append('数据已同步至最新')
+                if skipped_reasons:
+                    parts.append('；'.join(skipped_reasons))
+                with _SAMPLE_LOCK:
+                    _SAMPLE_STATE.update({
+                        'running': False,
+                        'completed': len(queued),
+                        'new_snapshots': new_snaps,
+                        'finished_at': finished_at,
+                        'message': '，'.join(parts[:2]) + (f'（{parts[2]}）' if len(parts) > 2 else ''),
+                        'error': err_msg,
+                    })
+
+        if sync_mode:
+            _run_sample()
+        else:
+            threading.Thread(target=_run_sample, name='vca-radar-sample', daemon=True).start()
+
+        with _SAMPLE_LOCK:
+            return jsonify(ok=True, **_SAMPLE_STATE)
 
     @api.post('/api/analytics/seed-snapshots')
     def post_seed_snapshots():

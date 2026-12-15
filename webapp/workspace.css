@@ -3519,6 +3519,8 @@ tr.work-focus-row {
 }
 :root[data-theme="light"] .signal-pill.is-rising { color: #047857; background: #ecfdf5; border-color: #a7f3d0; }
 :root[data-theme="light"] .signal-pill.is-velocity { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
+:root[data-theme="light"] .signal-pill.is-velocity-est { color: #475569; background: #f1f5f9; border-color: #cbd5e1; }
+:root[data-theme="light"] .signal-pill.is-longtail { color: #6d28d9; background: #f5f3ff; border-color: #ddd6fe; }
 :root[data-theme="light"] .signal-pill.is-breakout { color: #b45309; background: #fffbeb; border-color: #fde68a; }
 :root[data-theme="light"] .signal-pill.is-proof { color: #be123c; background: #fff1f2; border-color: #fecdd3; }
 
@@ -3976,6 +3978,16 @@ body > main:has(.benchmark-split) .benchmark-split {
   background: rgba(96, 181, 255, 0.13);
   border: 1px solid rgba(96, 181, 255, 0.32);
 }
+.signal-pill.is-velocity-est {
+  color: #a8b7d4;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.signal-pill.is-longtail {
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.14);
+  border: 1px solid rgba(167, 139, 250, 0.36);
+}
 .signal-pill.is-breakout {
   color: #f5b942;
   background: rgba(245, 185, 66, 0.14);
@@ -3989,6 +4001,8 @@ body > main:has(.benchmark-split) .benchmark-split {
 
 :root[data-theme="light"] .signal-pill.is-rising { color: #047857; background: rgba(5, 150, 105, 0.1); border-color: rgba(5, 150, 105, 0.28); }
 :root[data-theme="light"] .signal-pill.is-velocity { color: #1d4ed8; background: rgba(37, 99, 235, 0.09); border-color: rgba(37, 99, 235, 0.26); }
+:root[data-theme="light"] .signal-pill.is-velocity-est { color: #475569; background: rgba(100, 116, 139, 0.09); border-color: rgba(100, 116, 139, 0.26); }
+:root[data-theme="light"] .signal-pill.is-longtail { color: #6d28d9; background: rgba(124, 58, 237, 0.09); border-color: rgba(124, 58, 237, 0.26); }
 :root[data-theme="light"] .signal-pill.is-breakout { color: #b45309; background: rgba(217, 119, 6, 0.11); border-color: rgba(217, 119, 6, 0.3); }
 :root[data-theme="light"] .signal-pill.is-proof { color: #be123c; background: rgba(225, 29, 72, 0.09); border-color: rgba(225, 29, 72, 0.28); }
 

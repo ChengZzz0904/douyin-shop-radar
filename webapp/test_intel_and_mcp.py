@@ -363,6 +363,108 @@ class IntelAndMcpTests(unittest.TestCase):
             self.assertIn('VCA_DB', entry['env'])
             self.assertIn('VCA_DATA_DIR', entry['env'])
 
+    def test_dual_engine_velocity_strict_publish_window_and_smart_sample(self):
+        now_ts = int(time.time())
+        with accounts.connect() as db:
+            # 1) Fast 6h surge (+500 in 6h => 83.3/h)
+            db.execute(
+                'INSERT INTO works(account_id,id,position,data,first_seen) VALUES(?,?,?,?,?)',
+                ('acc1', 'w_fast', 10, json.dumps({
+                    'id': 'w_fast', 'title': '6小时飙升视频', 'url': '',
+                    'published': now_ts - 10 * 3600, 'likes': 700, 'collects': 120, 'comments': 20, 'shares': 80,
+                }, ensure_ascii=False), '2026-12-15'),
+            )
+            db.execute(
+                'INSERT INTO work_snapshots(account_id,work_id,captured_at,likes,collects,comments,shares) VALUES(?,?,?,?,?,?,?)',
+                ('acc1', 'w_fast', now_ts - 7 * 3600, 200, 30, 5, 20),
+            )
+            db.execute(
+                'INSERT INTO work_snapshots(account_id,work_id,captured_at,likes,collects,comments,shares) VALUES(?,?,?,?,?,?,?)',
+                ('acc1', 'w_fast', now_ts - 1 * 3600, 700, 120, 20, 80),
+            )
+
+            # 2) Slow 62.6h cumulative surge (+1700 in 62.6h => 27.2/h), published 15 days ago (long-tail!)
+            db.execute(
+                'INSERT INTO works(account_id,id,position,data,first_seen) VALUES(?,?,?,?,?)',
+                ('acc1', 'w_longtail', 11, json.dumps({
+                    'id': 'w_longtail', 'title': '15天前长尾起量视频', 'url': '',
+                    'published': now_ts - 15 * 86400, 'likes': 3800, 'collects': 900, 'comments': 60, 'shares': 500,
+                }, ensure_ascii=False), '2026-12-01'),
+            )
+            db.execute(
+                'INSERT INTO work_snapshots(account_id,work_id,captured_at,likes,collects,comments,shares) VALUES(?,?,?,?,?,?,?)',
+                ('acc1', 'w_longtail', now_ts - int(63.6 * 3600), 2100, 400, 30, 200),
+            )
+            db.execute(
+                'INSERT INTO work_snapshots(account_id,work_id,captured_at,likes,collects,comments,shares) VALUES(?,?,?,?,?,?,?)',
+                ('acc1', 'w_longtail', now_ts - 3600, 3800, 900, 60, 500),
+            )
+
+            # 3) Single-snapshot brand new work (published 4h ago, 200 likes => 50/h published avg, zero cold-start!)
+            db.execute(
+                'INSERT INTO works(account_id,id,position,data,first_seen) VALUES(?,?,?,?,?)',
+                ('acc1', 'w_single', 12, json.dumps({
+                    'id': 'w_single', 'title': '首刷刚发新爆款', 'url': '',
+                    'published': now_ts - 4 * 3600, 'likes': 200, 'collects': 60, 'comments': 12, 'shares': 45,
+                }, ensure_ascii=False), '2026-12-15'),
+            )
+
+        # Strict 24h publish filter: excludes w_longtail (15d old), includes w_fast (83.3/h), w4 (60/h), w_single (50/h)
+        r24 = self.client.get('/api/analytics/radar?window_hours=24').get_json()
+        self.assertTrue(r24['ok'])
+        self.assertEqual(r24['unseeded_works'], 0)  # auto-seeded silently
+        self.assertGreater(r24['last_sampled_at'], 0)
+        ids24 = [x['id'] for x in r24['rising']]
+        self.assertNotIn('w_longtail', ids24)
+        self.assertIn('w_single', ids24)
+        self.assertEqual(ids24[0], 'w_fast')  # 83.3/h beats w4 (60/h) and w_single (50/h)
+        fast_item = next(x for x in r24['rising'] if x['id'] == 'w_fast')
+        self.assertEqual(fast_item['velocity_source'], 'measured')
+        self.assertEqual(fast_item['delta_measured'], 500)
+        self.assertAlmostEqual(fast_item['span_hours_measured'], 6.0, delta=0.2)
+        self.assertAlmostEqual(fast_item['likes_per_hour'], 83.3, delta=0.5)
+        single_item = next(x for x in r24['rising'] if x['id'] == 'w_single')
+        self.assertEqual(single_item['velocity_source'], 'published')
+        self.assertGreaterEqual(single_item['likes_per_hour'], 45.0)
+
+        # All-time window (window_hours=0): includes w_longtail marked is_longtail_rising, still ranked below w_fast!
+        r_all = self.client.get('/api/analytics/radar?window_hours=0').get_json()
+        self.assertTrue(r_all['ok'])
+        self.assertEqual(r_all['window_hours'], 0)
+        ids_all = [x['id'] for x in r_all['rising']]
+        self.assertIn('w_longtail', ids_all)
+        self.assertLess(ids_all.index('w_fast'), ids_all.index('w_longtail'))
+        lt_item = next(x for x in r_all['rising'] if x['id'] == 'w_longtail')
+        self.assertTrue(lt_item['is_longtail_rising'])
+        self.assertEqual(lt_item['velocity_source'], 'measured')
+
+        # MCP get_velocity_radar supports window_hours=0
+        mcp_all = mcp_server.dispatch_tool('get_velocity_radar', {'window_hours': 0, 'limit': 20})
+        self.assertEqual(mcp_all['window_hours'], 0)
+        self.assertTrue(any(x['id'] == 'w_longtail' for x in mcp_all['rising']))
+
+        # Smart sample endpoint: skips unready platform gracefully
+        with mock.patch('providers.channels.probe_channels_status', return_value={'search_ready_clients': 0, 'listening': False}):
+            skipped_res = self.client.post('/api/analytics/sample', json={'platform': 'all', 'category': '', 'sync': True}).get_json()
+        self.assertTrue(skipped_res['ok'])
+        self.assertFalse(skipped_res['running'])
+        self.assertEqual(skipped_res['queued'], 0)
+        self.assertEqual(skipped_res['skipped'], 1)
+        self.assertTrue(any('视频号未连接' in r for r in skipped_res['skipped_reasons']))
+
+        # Smart sample endpoint: runs recent max_pages=1 when ready
+        with mock.patch('providers.channels.probe_channels_status', return_value={'search_ready_clients': 1, 'listening': True}), \
+             mock.patch.object(accounts, 'refresh_accounts', return_value=None) as m_ref:
+            ok_res = self.client.post('/api/analytics/sample', json={'platform': 'channels', 'category': '人物故事', 'sync': True}).get_json()
+        self.assertTrue(ok_res['ok'])
+        self.assertFalse(ok_res['running'])
+        self.assertEqual(ok_res['queued'], 1)
+        self.assertEqual(ok_res['completed'], 1)
+        m_ref.assert_called_once()
+        args_passed = m_ref.call_args[0]
+        self.assertEqual(args_passed[1], 'recent')
+        self.assertEqual(args_passed[2], 1)
+
 
 if __name__ == '__main__':
     unittest.main()

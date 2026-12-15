@@ -33,7 +33,7 @@ function notify(msg) {
 
 const intelState = {
   tab: 'velocity',
-  windowHours: 24,
+  windowHours: 168,
   platform: 'all',
   category: '',
   groupByCategory: false,
@@ -81,26 +81,71 @@ const fmtMultiple = v => {
   return n.toFixed(1);
 };
 
-let velReqSeq = 0;
+const VELOCITY_WINDOWS = [
+  { hours: 24, label: '24h', title: '近 24 小时发布', tip: '严格筛选近 24 小时内发布的新作品' },
+  { hours: 72, label: '3天', title: '近 3 天发布', tip: '严格筛选近 3 天内发布的作品' },
+  { hours: 168, label: '7天', title: '近 7 天发布', tip: '严格筛选近 7 天内发布的作品（默认推荐）' },
+  { hours: 720, label: '30天', title: '近 30 天发布', tip: '严格筛选近 30 天内发布的作品，含长尾起量视频' },
+  { hours: 0, label: '全部', title: '全部时间', tip: '查看全库所有作品，包含超过 7 天仍在涨赞的长尾起量视频' },
+];
 
-function renderVelocityRow(item, mode, windowHours = 24) {
-  const winLabel = windowHours <= 48 ? '24h' : '7 天';
-  const spanH = windowHours <= 48 ? item.span_hours_24h : item.span_hours_7d;
-  const spanDesc = spanH ? `近 ${spanH} 小时` : `近 ${winLabel}`;
+const getWindowMeta = hours => VELOCITY_WINDOWS.find(w => w.hours === Number(hours)) || VELOCITY_WINDOWS[2];
+
+const fmtAgo = ts => {
+  if (!ts) return '尚未采样';
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - Number(ts));
+  if (diff < 60) return '刚刚';
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  return `${Math.floor(diff / 86400)} 天前`;
+};
+
+const fmtSpan = hours => {
+  const h = Number(hours || 0);
+  if (h <= 0) return '';
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))} 分钟`;
+  if (h <= 72) return `${h.toFixed(1).replace(/\.0$/, '')}h`;
+  return `${(h / 24).toFixed(1).replace(/\.0$/, '')} 天`;
+};
+
+let velReqSeq = 0;
+let samplePollTimer = 0;
+
+function stopSamplePoll() {
+  if (samplePollTimer) {
+    clearTimeout(samplePollTimer);
+    samplePollTimer = 0;
+  }
+}
+
+function renderVelocityRow(item, mode, windowHours = 168) {
+  const isMeasured = item.velocity_source === 'measured' && Number(item.delta_measured || item.delta_window || 0) > 0;
+  const deltaLikes = Number(item.delta_measured ?? item.delta_window ?? 0);
+  const deltaCollects = Number(item.delta_collects_measured ?? item.delta_collects_24h ?? 0);
+  const deltaShares = Number(item.delta_shares_measured ?? item.delta_shares_24h ?? 0);
+  const spanH = Number(isMeasured ? (item.span_hours_measured || item.span_hours || 0) : (item.span_hours || item.span_hours_24h || 0));
+  const spanShort = fmtSpan(spanH);
+  const spanDesc = spanShort ? `近 ${spanShort}` : '最近采样区间';
   const medLikes = Math.round(item.account_median_likes || 0);
-  const deltaTip = `${spanDesc}新增 ${num(item.delta_window)} 个点赞` +
-    (item.delta_collects_24h || item.delta_shares_24h ? `（同期收藏 +${num(item.delta_collects_24h || 0)}，转发 +${num(item.delta_shares_24h || 0)}）` : '') +
-    '，说明这条视频正在被平台持续推流';
-  const speedTip = item.snapshot_count >= 2
-    ? `按前后快照折算，平均每小时新增 ${fmtSpeed(item.likes_per_hour)} 个点赞，越高说明此刻推流越猛`
-    : `按发布至今估算，平均每小时获得 ${fmtSpeed(item.likes_per_hour)} 个点赞（再次刷新后将切换为真实区间增速）`;
+  const deltaTip = `前后两次快照实测：${spanDesc}新增 ${num(deltaLikes)} 个点赞` +
+    (deltaCollects || deltaShares ? `（同期收藏 +${num(deltaCollects)}，转发 +${num(deltaShares)}）` : '') +
+    '，说明这条视频此刻正在被平台持续推流';
+  const speedTip = isMeasured
+    ? `实测区间增速：按前后快照真实间隔（${spanShort || '区间'}）折算，平均每小时新增 ${fmtSpeed(item.likes_per_hour)} 个点赞`
+    : `发布均速估算：按发布至今（${spanShort || '已发布'}）总点赞折算。点击右上角「立即采样」获取二轮快照后将自动升级为实测增速`;
+  const longtailTip = '该作品发布已超过 7 天，但在最近一次采样中仍有明显新增点赞，属于持续长尾推流作品';
   const breakoutTip = `当前 ${num(item.likes)} 赞，是该账号平时中位点赞（${num(medLikes)} 赞）的 ${item.breakout_ratio} 倍，属于明显破圈选题`;
   const collectTip = `藏赞比 = 收藏 ÷ 点赞（${pct(item.collect_ratio)}）。越高代表干货/书单/收藏价值越强`;
   const shareTip = `转赞比 = 转发 ÷ 点赞（${pct(item.share_ratio)}）。越高代表情绪共鸣或社交传播力越强`;
 
   const ratioChips = [
-    item.delta_window > 0 ? `<span class="signal-pill is-rising has-tip" data-tip="${esc(deltaTip)}">赞 +${num(item.delta_window)}</span>` : '',
-    item.likes_per_hour >= 10 ? `<span class="signal-pill is-velocity has-tip" data-tip="${esc(speedTip)}">每小时 +${fmtSpeed(item.likes_per_hour)} 赞</span>` : '',
+    isMeasured ? `<span class="signal-pill is-rising has-tip" data-tip="${esc(deltaTip)}">${spanShort ? `近 ${esc(spanShort)} ` : ''}赞 +${num(deltaLikes)}</span>` : '',
+    isMeasured && item.likes_per_hour >= 1
+      ? `<span class="signal-pill is-velocity has-tip" data-tip="${esc(speedTip)}">每小时 +${fmtSpeed(item.likes_per_hour)} 赞</span>`
+      : (!isMeasured && item.velocity_source === 'published' && item.likes_per_hour >= 1
+        ? `<span class="signal-pill is-velocity-est has-tip" data-tip="${esc(speedTip)}">均速 +${fmtSpeed(item.likes_per_hour)} 赞/时</span>`
+        : ''),
+    item.is_longtail_rising ? `<span class="signal-pill is-longtail has-tip" data-tip="${esc(longtailTip)}">长尾起量</span>` : '',
     item.breakout_ratio >= 1.8 ? `<span class="signal-pill is-breakout has-tip" data-tip="${esc(breakoutTip)}">超平时 ${fmtMultiple(item.breakout_ratio)} 倍</span>` : '',
     item.hard_proof ? `<span class="signal-pill is-proof has-tip" data-tip="微信底层返回的真实挂载组件：${esc((item.hard_proof_labels || ['实锤挂车']).join('、'))}">${esc((item.hard_proof_labels || ['实锤挂车'])[0])}</span>` : '',
     item.commerce_status === 'suspected' && !item.hard_proof ? `<span class="badge badge-commerce has-tip" data-tip="${esc(item.commerce_product ? 'AI 识别推广商品：' + item.commerce_product : 'AI 从口播/文案中识别出带货或引流线索')}">疑似带货</span>` : '',
@@ -224,27 +269,24 @@ function updateVelocityToolbar(host, d) {
   }
   const statsBadge = host.querySelector('#velSnapStats');
   if (statsBadge && d) {
-    statsBadge.textContent = `已存快照 ${num(d.snapshot_total)} 条 · 追踪 ${num(d.tracked_works)} 作品（已可算增速 ${num(d.multi_snapshot_works)} 条）`;
-  }
-  const seedBtn = host.querySelector('#seedSnapshotsBtn');
-  if (seedBtn && d) {
-    const unseeded = Number(d.unseeded_works ?? (d.tracked_works === 0 ? 1 : 0));
-    if (unseeded > 0) {
-      seedBtn.disabled = false;
-      seedBtn.classList.add('primary');
-      seedBtn.textContent = Number(d.total_works || 0) > 0 ? `建立基线快照（待建 ${num(unseeded)} 条）` : '建立基线快照';
-      seedBtn.dataset.tip = '把还没记录过快照的作品按当前数据存为初始基线，下次刷新即可开始算增速';
-    } else if (d.tracked_works > 0) {
-      seedBtn.disabled = true;
-      seedBtn.classList.remove('primary');
-      seedBtn.textContent = '✓ 基线快照已建立';
-      seedBtn.dataset.tip = '全部作品已保存第 1 轮基线快照，无需重复建立；隔几小时在「对标账号」或「自动盯盘」再刷一次即可开始算增速';
+    const totalW = Number(d.total_works || 0);
+    const measuredW = Number(d.measured_works || 0);
+    const inWin = Number(d.in_window_works ?? 0);
+    if (totalW === 0) {
+      statsBadge.textContent = '暂无作品';
     } else {
-      seedBtn.disabled = true;
-      seedBtn.classList.remove('primary');
-      seedBtn.textContent = '建立基线快照';
-      seedBtn.dataset.tip = '请先添加对标账号并同步作品，系统会自动保存初始基线快照';
+      statsBadge.textContent = `上次采样：${fmtAgo(d.last_sampled_at)} · 当前 ${num(inWin)} 条（实测 ${num(measuredW)} 条）`;
     }
+    statsBadge.dataset.tip = `全库已追踪 ${num(d.tracked_works)} 条作品、累计 ${num(d.snapshot_total)} 条快照；其中已有前后对比实测数据 ${num(d.multi_snapshot_works)} 条。点右侧「立即采样」可随时刷新最新 1 页更新实测增速`;
+  }
+  const sampleBtn = host.querySelector('#sampleNowBtn');
+  if (sampleBtn && d && !sampleBtn.dataset.busy) {
+    const hasWorksOrAccs = Number(d.total_works || 0) > 0 || (Array.isArray(d.categories) && d.categories.length > 0);
+    sampleBtn.disabled = !hasWorksOrAccs;
+    const scopeText = intelState.category
+      ? `采样「${intelState.category}」分类`
+      : (intelState.platform === 'channels' ? '采样视频号账号' : (intelState.platform === 'douyin' ? '采样抖音账号' : '采样全部已就绪账号'));
+    sampleBtn.dataset.tip = `${scopeText}最新 1 页作品并记录快照，自动跳过未连接平台`;
   }
 }
 
@@ -418,29 +460,23 @@ function paintVelocityData(host, d) {
   const breakoutsList = (d.breakouts || []).filter(matchCat);
   const risingGroups = resolveSectionGroups(risingList, d.rising_groups);
   const breakoutGroups = resolveSectionGroups(breakoutsList, d.breakout_groups);
-  const winName = intelState.windowHours === 24 ? '近 24 小时' : '近 7 天';
+  const winMeta = getWindowMeta(intelState.windowHours);
+  const winName = winMeta.title;
   const catScopeLabel = intelState.category ? ` · 分类：${esc(intelState.category)}` : (intelState.groupByCategory ? ' · 按账号分类' : '');
   const railHtml = buildVelocityRailMarkup(risingGroups, breakoutGroups);
-  const unseeded = Number(d.unseeded_works ?? (d.tracked_works === 0 ? 1 : 0));
   let snapNoticeHtml = '';
-  if (d.multi_snapshot_works === 0) {
-    if (d.tracked_works === 0 && Number(d.total_works || 0) === 0) {
-      snapNoticeHtml = `<div class="notice intel-hint">库里还没有作品：先去「对标账号」添加账号并同步一次，系统会自动记录第 1 轮基线快照。</div>`;
-    } else if (unseeded > 0) {
-      snapNoticeHtml = `<div class="notice intel-hint">还有 ${num(unseeded)} 条作品未记录初始基线：点右上角「建立基线快照」记录起点，隔几小时在「对标账号 / 自动盯盘」再刷一次，这里就会算出每条作品的真实涨赞速度。</div>`;
-    } else {
-      snapNoticeHtml = `<div class="notice intel-hint is-ready">✓ 已为全部 ${num(d.tracked_works)} 条作品保存第 1 轮基线快照（无需重复点击建立）。隔几小时后在「对标账号」刷新一次，或在「自动盯盘」开启定时追踪获取第 2 轮数据，即可算出真实涨赞速度。</div>`;
-    }
+  if (Number(d.total_works || 0) === 0) {
+    snapNoticeHtml = `<div class="notice intel-hint">库里还没有作品：先去「对标账号」添加账号并同步一次，系统会自动生成增速与黑马榜。</div>`;
   }
   const sectionsHtml = `
     ${snapNoticeHtml}
     <section class="intel-section">
-      <div class="intel-section-head"><h2 class="intel-heading-with-icon">${ico('flame')}<span>正在起量（${winName}涨赞最快${catScopeLabel}）</span></h2><small>对比历史快照，帮你抓住此刻正在被推流的黄金跟拍窗口</small></div>
-      ${renderVelocitySectionContent(risingList, risingGroups, 'rising', '当前筛选下暂无明显起量作品', '切换时间窗口、账号分类，或隔一段时间再次刷新对标账号即可捕获新起量视频。')}
+      <div class="intel-section-head"><h2 class="intel-heading-with-icon">${ico('flame')}<span>正在起量（${esc(winName)} · 每小时涨赞最快${catScopeLabel}）</span></h2><small>优先按前后快照实测增速排序，单次采样作品自动按发布均速补位</small></div>
+      ${renderVelocitySectionContent(risingList, risingGroups, 'rising', `${winName}暂无起量作品`, '切换更长发布时间档（如 7天 / 30天 / 全部）、账号分类，或点右上角「立即采样」获取最新数据。')}
     </section>
     <section class="intel-section">
-      <div class="intel-section-head"><h2 class="intel-heading-with-icon">${ico('bolt')}<span>破圈黑马（点赞超账号平时 1.8 倍以上${catScopeLabel}）</span></h2><small>拿单条点赞 ÷ 该账号平时中位点赞，小号突然跑出的爆款选题最值得借鉴</small></div>
-      ${renderVelocitySectionContent(breakoutsList, breakoutGroups, 'breakout', '当前筛选下暂无高爆发作品', '同步对标账号作品后会自动计算每条视频相对账号平时的爆发倍数。')}
+      <div class="intel-section-head"><h2 class="intel-heading-with-icon">${ico('bolt')}<span>破圈黑马（${esc(winName)} · 点赞超账号平时 1.8 倍以上${catScopeLabel}）</span></h2><small>拿单条点赞 ÷ 该账号平时中位点赞，小号突然跑出的爆款选题最值得借鉴</small></div>
+      ${renderVelocitySectionContent(breakoutsList, breakoutGroups, 'breakout', `${winName}暂无高爆发作品`, '切换更长发布时间档，或同步更多对标账号作品后会自动计算每条视频相对账号平时的爆发倍数。')}
     </section>`;
 
   listWrap.innerHTML = railHtml
@@ -490,20 +526,20 @@ async function loadVelocityLists(host) {
 }
 
 async function renderVelocityTab(host) {
+  stopSamplePoll();
   const guideSeen = (() => { try { return localStorage.getItem('vca-vel-guide-closed') === '1'; } catch { return false; } })();
   host.innerHTML = `<div class="intel-pane">
     <details class="intel-guide" ${guideSeen ? '' : 'open'}>
       <summary><strong class="intel-heading-with-icon">${ico('sparkle')}<span>这个板块怎么用？（3 步抓正在起量的爆款）</span></strong><span>鼠标悬停在任意指标胶囊上可看解释 · 点击收起/展开</span></summary>
       <div class="intel-guide-steps">
-        <div><b>① 先记起点</b><p>添加或刷新对标账号时系统会自动记录第 1 轮基线快照（若有历史旧作品未记录，可点右侧「建立基线快照」补建）。</p></div>
-        <div><b>② 隔段时间再刷</b><p>过几小时或开启「自动盯盘」自动再刷，系统算出前后差值，把<strong>此刻正在疯涨</strong>的视频排到最前，避免抄半年前的过时爆款。</p></div>
-        <div><b>③ 看指标选选题</b><p><strong>赞 +N / 每小时涨赞</strong> = 推流猛度；<strong>超平时 N 倍</strong> = 选题破圈力；<strong>藏赞比</strong> = 干货价值；<strong>转赞比</strong> = 情绪传播力。看中后点右侧「查看文案」或「原视频/复制口令」直达。</p></div>
+        <div><b>① 按发布时间看流速</b><p>顶部 24h / 3天 / 7天 / 30天 / 全部 严格按作品<strong>发布时间</strong>筛选；新加账号首刷即可按发布均速出榜，无需先手动建基线。</p></div>
+        <div><b>② 随时点「立即采样」升级实测</b><p>点右上角「立即采样」快速刷最新 1 页，或在「自动盯盘」开定时巡检，系统按前后快照真实间隔算出<strong>此刻实测赞/时</strong>，切到「全部」还能抓长尾起量视频。</p></div>
+        <div><b>③ 看指标选选题</b><p><strong>每小时 +N 赞</strong> = 推流猛度；<strong>超平时 N 倍</strong> = 选题破圈力；<strong>藏赞比</strong> = 干货价值；<strong>转赞比</strong> = 情绪传播力。看中后点右侧「查看文案」或「原视频/复制口令」直达。</p></div>
       </div>
     </details>
     <div class="intel-toolbar">
-      <div class="platform-filters" role="group" aria-label="对比时间窗口">
-        <button type="button" data-vel-win="24" class="has-tip ${intelState.windowHours === 24 ? 'primary' : ''}" aria-pressed="${intelState.windowHours === 24}" data-tip="对比最近 24 小时内的快照增量，适合抓当天正在起势的新爆款">近 24 小时</button>
-        <button type="button" data-vel-win="168" class="has-tip ${intelState.windowHours === 168 ? 'primary' : ''}" aria-pressed="${intelState.windowHours === 168}" data-tip="对比最近 7 天内的累计增量，适合复盘本周持续走高的长尾爆款">近 7 天</button>
+      <div class="platform-filters" role="group" aria-label="发布时间筛选">
+        ${VELOCITY_WINDOWS.map(w => `<button type="button" data-vel-win="${w.hours}" class="has-tip ${intelState.windowHours === w.hours ? 'primary' : ''}" aria-pressed="${intelState.windowHours === w.hours}" data-tip="${esc(w.tip)}">${esc(w.label)}</button>`).join('')}
       </div>
       <div class="platform-filters" role="group" aria-label="平台筛选">
         ${[['all', '全部平台'], ['channels', '视频号'], ['douyin', '抖音']].map(([k, lbl]) => `<button type="button" data-vel-plat="${k}" class="${intelState.platform === k ? 'primary' : ''}" aria-pressed="${intelState.platform === k}">${lbl}</button>`).join('')}
@@ -515,11 +551,11 @@ async function renderVelocityTab(host) {
       </div>
       <button type="button" id="velGroupToggle" class="intel-group-toggle has-tip ${intelState.groupByCategory ? 'primary' : ''}" aria-pressed="${intelState.groupByCategory}" data-tip="开启后按账号分类分块展示各赛道起量与黑马作品">${ico('folder')}<span>按分类显示</span></button>
       <div class="intel-toolbar-right">
-        <span id="velSnapStats" class="badge has-tip" data-tip="每次刷新作品时系统都会自动存一条快照；有至少 2 条不同时间快照的作品就能精确算出涨赞速度">正在读取快照统计…</span>
-        <button type="button" id="seedSnapshotsBtn" class="has-tip" data-tip="把还没记录过快照的作品按当前数据存为初始基线，下次刷新即可开始算增速">建立基线快照</button>
+        <span id="velSnapStats" class="badge has-tip" data-tip="每次刷新作品时系统都会自动记录快照，前后两次采样即可算出精确的实测涨赞速度">正在读取采样状态…</span>
+        <button type="button" id="sampleNowBtn" class="primary has-tip" data-tip="快速采样当前筛选账号的最新 1 页作品并更新实测增速">${ico('refresh')}<span>立即采样</span></button>
       </div>
     </div>
-    <div id="intelVelocityLists" class="intel-velocity-lists"><div class="intel-loading">正在计算历史快照增速与爆发倍数…</div></div>
+    <div id="intelVelocityLists" class="intel-velocity-lists"><div class="intel-loading">正在计算作品增速与爆发倍数…</div></div>
   </div>`;
 
   const guideEl = host.querySelector('.intel-guide');
@@ -561,20 +597,63 @@ async function renderVelocityTab(host) {
       loadVelocityLists(host).catch(e => notify(e.message));
     };
   }
-  const seedBtn = host.querySelector('#seedSnapshotsBtn');
-  if (seedBtn) {
-    seedBtn.onclick = async () => {
-      seedBtn.disabled = true;
-      try {
-        const res = await req('analytics/seed-snapshots', 'POST', {});
+
+  const sampleBtn = host.querySelector('#sampleNowBtn');
+  const setSampleBtnState = (busy, label = '立即采样') => {
+    if (!sampleBtn || !sampleBtn.isConnected) return;
+    sampleBtn.dataset.busy = busy ? '1' : '';
+    sampleBtn.disabled = !!busy;
+    sampleBtn.innerHTML = `${ico('refresh')}<span>${esc(label)}</span>`;
+  };
+  const pollSampleStatus = async () => {
+    stopSamplePoll();
+    if (!host.isConnected) return;
+    try {
+      const st = await req('analytics/sample/status');
+      if (!host.isConnected) return;
+      if (st.running) {
+        setSampleBtnState(true, `采样中 (${st.queued || 0} 号)…`);
+        samplePollTimer = setTimeout(pollSampleStatus, 1200);
+      } else {
+        setSampleBtnState(false, '立即采样');
         intelCache.velocity.clear();
-        notify(res.seeded ? `已为 ${res.seeded} 条作品建立初始快照，下次刷新即可计算增速` : '全部作品已有基线快照，无需重复建立');
+        if (st.message) notify(st.error ? `${st.message}（部分异常：${st.error}）` : st.message);
         await loadVelocityLists(host);
-      } catch (e) { notify(e.message); }
-      finally { seedBtn.disabled = false; }
+      }
+    } catch {
+      setSampleBtnState(false, '立即采样');
+    }
+  };
+  if (sampleBtn) {
+    sampleBtn.onclick = async () => {
+      setSampleBtnState(true, '正在启动采样…');
+      try {
+        const res = await req('analytics/sample', 'POST', {
+          platform: intelState.platform,
+          category: intelState.category,
+        });
+        if (res.running) {
+          setSampleBtnState(true, `采样中 (${res.queued || 0} 号)…`);
+          notify(res.message || `正在快速采样 ${res.queued || 0} 个账号…`);
+          samplePollTimer = setTimeout(pollSampleStatus, 1200);
+        } else {
+          setSampleBtnState(false, '立即采样');
+          notify(res.message || '暂无可采样的就绪账号');
+        }
+      } catch (e) {
+        setSampleBtnState(false, '立即采样');
+        notify(e.message);
+      }
     };
   }
   await loadVelocityLists(host);
+  try {
+    const st = await req('analytics/sample/status');
+    if (st.running && host.isConnected) {
+      setSampleBtnState(true, `采样中 (${st.queued || 0} 号)…`);
+      samplePollTimer = setTimeout(pollSampleStatus, 1200);
+    }
+  } catch {}
 }
 
 function renderDiscoverTab(host) {

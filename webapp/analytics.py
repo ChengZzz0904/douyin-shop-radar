@@ -150,7 +150,7 @@ def compute_interaction_ratios(likes: int, collects: int, comments: int, shares:
 
 
 def _baseline_snapshot(snaps: list[tuple[int, int, int, int, int]], cutoff_ts: int):
-    """Pick the snapshot closest to cutoff_ts (preferring oldest >= cutoff, else latest <= cutoff)."""
+    """Pick the snapshot closest to cutoff_ts (preferring latest <= cutoff, else oldest >= cutoff)."""
     if not snaps:
         return None
     # snaps sorted ascending by captured_at
@@ -161,8 +161,33 @@ def _baseline_snapshot(snaps: list[tuple[int, int, int, int, int]], cutoff_ts: i
     return after[0] if after else snaps[0]
 
 
+def _measured_baseline_snapshot(prev_snaps: list[tuple[int, int, int, int, int]], latest_ts: int):
+    """Pick the best earlier snapshot to measure real recent velocity up to latest_ts.
+
+    Prefers snapshots at least 10 minutes older than latest_ts; within the last 72h, picks
+    the one closest to 24h before latest_ts (smooth real velocity without noisy 1-minute spikes).
+    Falls back to the most recent earlier snapshot when snapshots are further apart.
+    """
+    if not prev_snaps:
+        return None
+    meaningful = [s for s in prev_snaps if (latest_ts - s[0]) >= 600]
+    pool = meaningful if meaningful else prev_snaps
+    recent = [s for s in pool if (latest_ts - s[0]) <= 72 * 3600]
+    if recent:
+        target_ts = latest_ts - 24 * 3600
+        return min(recent, key=lambda s: abs(s[0] - target_ts))
+    return pool[-1]
+
+
 def work_signals_map(db, works: list[dict], now_ts: int | None = None) -> dict[tuple[str, str], dict]:
-    """Compute velocity, breakout multiplier, and interaction ratios for a batch of works."""
+    """Compute dual-engine velocity, breakout multiplier, and interaction ratios for a batch of works.
+
+    Dual-engine velocity:
+    - 'measured': when >=2 snapshots exist and latest snapshot shows positive delta vs reference
+      snapshot, compute delta / actual_snapshot_interval_hours (immune to clock-decay bug).
+    - 'published': when only 1 snapshot exists (or no positive measured delta yet), compute
+      likes / hours_since_publish so newly added/synced works have zero cold-start delay.
+    """
     if not works:
         return {}
     ts = int(now_ts if now_ts is not None else time.time())
@@ -191,8 +216,6 @@ def work_signals_map(db, works: list[dict], now_ts: int | None = None) -> dict[t
                 _int(row['comments']), _int(row['shares']),
             ))
 
-    cutoff_24h = ts - 86400
-    cutoff_7d = ts - 7 * 86400
     result: dict[tuple[str, str], dict] = {}
     for w in works:
         aid = str(w.get('account_id') or '')
@@ -207,39 +230,86 @@ def work_signals_map(db, works: list[dict], now_ts: int | None = None) -> dict[t
         breakout_ratio = round(likes / max(med, 10.0), 2) if likes > 0 else 0.0
 
         snaps = snaps_by_key.get(key, [])
+        latest_snap = snaps[-1] if snaps else None
+        work_last_sampled_at = latest_snap[0] if latest_snap else 0
+
         delta_24h = 0
         delta_collects_24h = 0
         delta_shares_24h = 0
         delta_7d = 0
-        likes_per_hour = 0.0
         span_hours_24h = 0.0
         span_hours_7d = 0.0
-        if len(snaps) >= 2:
-            base24 = _baseline_snapshot(snaps, cutoff_24h)
-            base7 = _baseline_snapshot(snaps, cutoff_7d)
+
+        delta_measured = 0
+        delta_collects_measured = 0
+        delta_shares_measured = 0
+        span_hours_measured = 0.0
+        measured_lph = 0.0
+
+        if len(snaps) >= 2 and latest_snap:
+            latest_ts = latest_snap[0]
+            cur_likes = max(likes, latest_snap[1])
+            cur_collects = max(collects, latest_snap[2])
+            cur_shares = max(shares, latest_snap[4])
+            prev_snaps = snaps[:-1]
+
+            base_meas = _measured_baseline_snapshot(prev_snaps, latest_ts)
+            if base_meas:
+                delta_measured = max(0, cur_likes - base_meas[1])
+                delta_collects_measured = max(0, cur_collects - base_meas[2])
+                delta_shares_measured = max(0, cur_shares - base_meas[4])
+                actual_h = max((latest_ts - base_meas[0]) / 3600.0, 0.05)
+                span_hours_measured = round(actual_h, 1)
+                measured_lph = round(delta_measured / max(actual_h, 0.25), 1)
+
+            base24 = _baseline_snapshot(prev_snaps, latest_ts - 86400)
+            base7 = _baseline_snapshot(prev_snaps, latest_ts - 7 * 86400)
             if base24:
-                delta_24h = max(0, likes - base24[1])
-                delta_collects_24h = max(0, collects - base24[2])
-                delta_shares_24h = max(0, shares - base24[4])
-                span_hours_24h = round(max((ts - base24[0]) / 3600.0, 0.05), 1)
-                hours = max((ts - base24[0]) / 3600.0, 0.25)
-                likes_per_hour = round(delta_24h / hours, 1)
+                delta_24h = max(0, cur_likes - base24[1])
+                delta_collects_24h = max(0, cur_collects - base24[2])
+                delta_shares_24h = max(0, cur_shares - base24[4])
+                span_hours_24h = round(max((latest_ts - base24[0]) / 3600.0, 0.05), 1)
             if base7:
-                delta_7d = max(0, likes - base7[1])
-                span_hours_7d = round(max((ts - base7[0]) / 3600.0, 0.05), 1)
-        elif published and 0 < (ts - published) <= 72 * 3600 and likes > 0:
-            # New work published within 72h: estimate initial velocity since publish
-            hours_since_pub = max((ts - published) / 3600.0, 1.0)
-            span_hours_24h = round(hours_since_pub, 1)
+                delta_7d = max(0, cur_likes - base7[1])
+                span_hours_7d = round(max((latest_ts - base7[0]) / 3600.0, 0.05), 1)
+
+        # Dual-engine selection: prefer real measured snapshot velocity when positive delta exists;
+        # otherwise fall back cleanly to publish average velocity (zero cold-start delay).
+        velocity_source = 'none'
+        likes_per_hour = 0.0
+        span_hours = 0.0
+        if len(snaps) >= 2 and delta_measured > 0:
+            velocity_source = 'measured'
+            likes_per_hour = measured_lph
+            span_hours = span_hours_measured
+        elif published and ts >= published and likes > 0:
+            ref_ts = latest_snap[0] if (latest_snap and latest_snap[0] > published) else ts
+            hours_since_pub = max((ref_ts - published) / 3600.0, 1.0)
+            velocity_source = 'published'
             likes_per_hour = round(likes / hours_since_pub, 1)
+            span_hours = round(hours_since_pub, 1)
+            if span_hours_24h == 0.0:
+                span_hours_24h = span_hours
 
         ratios = compute_interaction_ratios(likes, collects, comments, shares)
         age_days = (ts - published) / 86400.0 if published and ts >= published else 999.0
         is_breakout = likes >= 100 and breakout_ratio >= 2.5
-        is_rising = delta_24h >= 30 or (age_days <= 3.0 and likes_per_hour >= 15.0) or (is_breakout and age_days <= 7.0)
+        is_longtail_rising = (velocity_source == 'measured') and (delta_measured >= 10) and (age_days > 7.0)
+        is_rising = (
+            (velocity_source == 'measured' and (delta_measured >= 10 or likes_per_hour >= 3.0))
+            or (velocity_source == 'published' and (likes_per_hour >= 2.0 or (age_days <= 3.0 and likes >= 10)))
+            or (is_breakout and age_days <= 7.0)
+        )
         result[key] = {
             'account_median_likes': round(med, 1),
             'breakout_ratio': breakout_ratio,
+            'velocity_source': velocity_source,
+            'delta_measured': delta_measured,
+            'delta_collects_measured': delta_collects_measured,
+            'delta_shares_measured': delta_shares_measured,
+            'span_hours_measured': span_hours_measured,
+            'span_hours': span_hours,
+            'work_last_sampled_at': work_last_sampled_at,
             'delta_likes_24h': delta_24h,
             'delta_collects_24h': delta_collects_24h,
             'delta_shares_24h': delta_shares_24h,
@@ -249,6 +319,7 @@ def work_signals_map(db, works: list[dict], now_ts: int | None = None) -> dict[t
             'likes_per_hour': likes_per_hour,
             'snapshot_count': len(snaps),
             'is_breakout': is_breakout,
+            'is_longtail_rising': is_longtail_rising,
             'is_rising': is_rising,
             **ratios,
         }
@@ -271,14 +342,28 @@ def _group_radar_by_category(items: list[dict], per_group: int = 8) -> list[dict
     ]
 
 
-def velocity_radar(db, window_hours: int = 24, platform: str = 'all', account_id: str = '',
+def velocity_radar(db, window_hours: int = 168, platform: str = 'all', account_id: str = '',
                    category: str = '', min_likes: int = 0, limit: int = 40,
-                   group_by_category: bool = False, now_ts: int | None = None) -> dict:
-    """Return rising velocity ranking and breakout dark-horse ranking across the benchmark library."""
+                   group_by_category: bool = False, auto_seed: bool = True,
+                   now_ts: int | None = None) -> dict:
+    """Return rising velocity ranking and breakout dark-horse ranking across the benchmark library.
+
+    window_hours filters strictly by work publish time (`published`):
+    - 0: all time (includes long-tail rising works)
+    - >0 (e.g. 24, 72, 168, 720): only works published within the last `window_hours` hours.
+    """
     ts = int(now_ts if now_ts is not None else time.time())
-    window_hours = max(1, min(int(window_hours or 24), 24 * 30))
+    if window_hours is None:
+        window_hours = 168
+    else:
+        window_hours = int(window_hours)
+        window_hours = 0 if window_hours <= 0 else max(1, min(window_hours, 24 * 365))
     limit = max(1, min(int(limit or 40), 100))
     cat_filter = str(category or '').strip()
+
+    # Silently backfill initial snapshots for any unseeded works so users never need manual baseline clicks
+    if auto_seed:
+        seed_initial_snapshots(db, now_ts=ts)
 
     cat_clauses = []
     cat_params: list = []
@@ -298,6 +383,9 @@ def velocity_radar(db, window_hours: int = 24, platform: str = 'all', account_id
 
     clauses = ['w.position < 1000000']
     params: list = []
+    if window_hours > 0:
+        clauses.append('COALESCE(w.published, 0) >= ?')
+        params.append(ts - window_hours * 3600)
     if platform in ('douyin', 'channels'):
         clauses.append('a.platform=?')
         params.append(platform)
@@ -312,7 +400,6 @@ def velocity_radar(db, window_hours: int = 24, platform: str = 'all', account_id
         params.append(int(min_likes))
 
     where = 'WHERE ' + ' AND '.join(clauses)
-    # Candidate pool: recent 400 works by published + top 200 by likes + works with >=2 snapshots
     rows = db.execute(
         f"""SELECT w.account_id, w.id, w.title, w.url, w.cover, w.published,
                    w.likes, w.collects, w.comments, w.shares, w.note,
@@ -335,7 +422,7 @@ def velocity_radar(db, window_hours: int = 24, platform: str = 'all', account_id
     for w in works:
         key = (w['account_id'], w['id'])
         sig = signals.get(key) or {}
-        delta_window = sig.get('delta_likes_24h', 0) if window_hours <= 48 else sig.get('delta_likes_7d', 0)
+        delta_window = sig.get('delta_measured', 0) if sig.get('velocity_source') == 'measured' else 0
         commerce = {}
         if w.get('commerce_json'):
             try:
@@ -375,8 +462,14 @@ def velocity_radar(db, window_hours: int = 24, platform: str = 'all', account_id
         })
 
     rising_all = sorted(
-        [x for x in enriched if x['delta_window'] > 0 or x['likes_per_hour'] >= 5.0 or x['is_rising']],
-        key=lambda x: (x['delta_window'], x['likes_per_hour'], x['breakout_ratio'], x['likes']),
+        [x for x in enriched if x['likes_per_hour'] > 0 and (x['velocity_source'] == 'measured' or x['is_rising'] or x['likes'] >= 10)],
+        key=lambda x: (
+            x['likes_per_hour'],
+            1 if x['velocity_source'] == 'measured' else 0,
+            x['delta_window'],
+            x['breakout_ratio'],
+            x['likes'],
+        ),
         reverse=True,
     )
     breakouts_all = sorted(
@@ -402,6 +495,9 @@ def velocity_radar(db, window_hours: int = 24, platform: str = 'all', account_id
     multi_snap_works = db.execute(
         'SELECT COUNT(*) FROM (SELECT 1 FROM work_snapshots GROUP BY account_id, work_id HAVING COUNT(*) >= 2)'
     ).fetchone()[0]
+    last_sampled_row = db.execute('SELECT MAX(captured_at) FROM work_snapshots').fetchone()
+    last_sampled_at = int(last_sampled_row[0] or 0) if last_sampled_row else 0
+    measured_in_view = sum(1 for x in rising_all if x['velocity_source'] == 'measured')
 
     return {
         'window_hours': window_hours,
@@ -409,10 +505,13 @@ def velocity_radar(db, window_hours: int = 24, platform: str = 'all', account_id
         'categories': categories,
         'group_by_category': bool(group_by_category),
         'total_works': total_works,
+        'in_window_works': len(enriched),
         'unseeded_works': unseeded_works,
         'snapshot_total': snap_total,
         'tracked_works': tracked_works,
         'multi_snapshot_works': multi_snap_works,
+        'measured_works': measured_in_view,
+        'last_sampled_at': last_sampled_at,
         'rising': rising,
         'breakouts': breakouts,
         'rising_groups': rising_groups,

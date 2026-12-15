@@ -76,11 +76,11 @@ TOOLS = [
     },
     {
         'name': 'get_velocity_radar',
-        'description': '获取「正在起量」增速雷达榜（24h/7d 点赞增量与每小时增速）和「爆发黑马」榜（相对账号中位点赞倍数）。',
+        'description': '获取「正在起量」双引擎增速雷达榜（按发布时间窗口筛选：0=全部/24/72/168/720小时，优先实测快照赞/时、兜底发布均速）和「爆发黑马」榜（相对账号中位点赞倍数）。',
         'inputSchema': {
             'type': 'object',
             'properties': {
-                'window_hours': {'type': 'integer', 'default': 24, 'minimum': 1, 'maximum': 720},
+                'window_hours': {'type': 'integer', 'default': 168, 'minimum': 0, 'maximum': 8760},
                 'platform': {'type': 'string', 'enum': ['all', 'douyin', 'channels'], 'default': 'all'},
                 'account_id': {'type': 'string', 'default': ''},
                 'category': {'type': 'string', 'default': ''},
@@ -349,10 +349,12 @@ def dispatch_tool(name: str, arguments: dict | None = None) -> dict:
     if name == 'get_work_detail':
         return _tool_get_work_detail(args)
     if name == 'get_velocity_radar':
+        raw_win = args.get('window_hours')
+        win_h = 168 if raw_win is None else int(raw_win)
         with accounts.connect() as db:
             return analytics.velocity_radar(
                 db,
-                window_hours=int(args.get('window_hours') or 24),
+                window_hours=win_h,
                 platform=str(args.get('platform') or 'all'),
                 account_id=str(args.get('account_id') or ''),
                 category=str(args.get('category') or ''),
@@ -409,7 +411,7 @@ def read_resource(uri: str) -> dict:
         }
     if uri == 'vca://radar/rising':
         with accounts.connect() as db:
-            return analytics.velocity_radar(db, window_hours=24, limit=20)
+            return analytics.velocity_radar(db, window_hours=168, limit=20)
     if uri.startswith('vca://accounts/'):
         rest = uri[len('vca://accounts/'):].strip('/')
         parts = [unquote(seg) for seg in rest.split('/')]

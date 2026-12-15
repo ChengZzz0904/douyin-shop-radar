@@ -636,6 +636,11 @@ def main() -> int:
             asr_worker.WORKER.stop()
         except Exception:
             pass
+        try:
+            import radar_scheduler
+            radar_scheduler._STOP_EVENT.set()
+        except Exception:
+            pass
         win = state["window"]
         if win is not None:
             try:
@@ -665,6 +670,13 @@ def main() -> int:
         finally:
             shutdown_all()
         return 0
+
+    # Start built-in scheduled radar monitor loop so Auto Radar rules actually run while minimized to tray.
+    try:
+        if hasattr(server.app, "_vca_start_radar"):
+            server.app._vca_start_radar()
+    except Exception:
+        pass
 
     # Warm up WeChat Channels helper in background only if desktop WeChat is already open
     # so users don't get hit with an unnecessary UAC prompt on launch when WeChat isn't running.
