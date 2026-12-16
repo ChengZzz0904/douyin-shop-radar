@@ -275,7 +275,7 @@ async function analyze(){
   try{
     const response=await fetch('/api/library/capabilities',{cache:'no-store'});
     if(response.status===404 || response.status===405)
-      throw Error('后台仍在运行旧版本，请关闭控制台启动窗口，重新双击「启动视频拆解控制台.bat」，再刷新此页面');
+      throw Error(/Mac/.test(globalThis.navigator?.platform || '') ? '后台仍在运行旧版本，请按 ⌘Q 退出后重新打开 VideoHot。' : '后台仍在运行旧版本，请关闭控制台启动窗口，重新双击「启动视频拆解控制台.bat」，再刷新此页面');
     if(!response.ok)throw Error('暂时无法检查服务状态，请稍后重试');
     const capabilities=await response.json();
     if(!capabilities.analysis_modes?.includes(mode))

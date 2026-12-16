@@ -88,22 +88,34 @@ function segmentWithVad(samples, sampleRate) {
     }, 60);
     const windowSize = 512;
     const segments = [];
-    for (let offset = 0; offset < samples.length; offset += windowSize) {
-      const slice = samples.subarray(offset, Math.min(offset + windowSize, samples.length));
-      vad.acceptWaveform(slice);
+    function drainVad() {
       while (!vad.isEmpty()) {
         const seg = vad.front();
         vad.pop();
-        if (seg?.samples?.length) segments.push(seg.samples);
+        if (seg?.samples?.length) segments.push(seg);
       }
     }
-    vad.flush();
-    while (!vad.isEmpty()) {
-      const seg = vad.front();
-      vad.pop();
-      if (seg?.samples?.length) segments.push(seg.samples);
+    for (let offset = 0; offset < samples.length; offset += windowSize) {
+      const slice = samples.subarray(offset, Math.min(offset + windowSize, samples.length));
+      vad.acceptWaveform(slice);
+      drainVad();
     }
-    if (segments.length) return segments;
+    vad.flush();
+    drainVad();
+    if (segments.length) {
+      if (process.platform !== 'darwin') return segments.map(seg => seg.samples);
+      // Preserve quiet syllables near the VAD boundaries on macOS. Split short
+      // pauses at their midpoint so the recognizer never hears a word twice.
+      const padding = Math.round(sampleRate * 0.2);
+      let boundary = 0;
+      return segments.map((seg, i) => {
+        const start = Math.max(boundary, seg.start - padding);
+        const end = seg.start + seg.samples.length;
+        const next = segments[i + 1];
+        boundary = next ? Math.floor((end + next.start) / 2) : samples.length;
+        return samples.subarray(start, Math.min(boundary, end + padding));
+      });
+    }
   } catch {
     // Fall back cleanly to fixed 25s slices if VAD fails on unusual audio
   }

@@ -805,6 +805,7 @@ def set_desktop_quit_callback(cb):
 
 @app.get("/api/app/info")
 def api_app_info():
+    import updater
     try:
         from app_meta import APP_NAME, APP_VERSION, GITHUB_REPO
     except Exception:
@@ -816,6 +817,7 @@ def api_app_info():
         github_repo=GITHUB_REPO,
         frozen=app_paths.is_frozen(),
         portable=app_paths.is_portable_mode(),
+        install_mode=updater.install_mode(),
         data_dir=str(app_paths.data_dir()),
         port=PORT,
     )

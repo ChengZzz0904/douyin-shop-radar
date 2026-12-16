@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native Windows desktop client + system tray launcher for VideoHot.
+"""Desktop launcher for VideoHot. The Cocoa window lives in macos_app.py.
 
 - Opens a frameless Edge WebView2 desktop window (via pywebview) with unified
   Orca-style integrated titlebar, native Windows 11 rounded corners, Aero Snap
@@ -597,6 +597,15 @@ class _DesktopWindowApi:
 
 def main() -> int:
     preferred_port = int(os.environ.get("VCA_PORT", "7800"))
+    use_browser_only = "--browser" in sys.argv or os.environ.get("VCA_BROWSER_MODE") == "1"
+    use_cocoa = sys.platform == "darwin" and not use_browser_only and "--server-only" not in sys.argv
+    if sys.platform == 'darwin':
+        import macos_app
+    if use_cocoa:
+        # Keep the lock open for the lifetime of this desktop, including while hidden.
+        instance = macos_app.lock_instance(app_paths.data_dir(), _ping_existing_instance)
+        if instance is None:
+            return 0
     mutex_name = os.environ.get("VCA_MUTEX_NAME", "Local\\VideoHotSingleInstance")
     _mutex, already_running = _acquire_single_instance_mutex(mutex_name)
     if already_running:
@@ -612,12 +621,16 @@ def main() -> int:
     from werkzeug.serving import make_server  # noqa: E402
 
     server.PORT = port
-    httpd = make_server("127.0.0.1", port, server.app, threaded=True)
+    if sys.platform == 'darwin':
+        httpd = macos_app.local_server(server.app, port)
+    else:
+        httpd = make_server("127.0.0.1", port, server.app, threaded=True)
     srv_thread = threading.Thread(target=httpd.serve_forever, name="vca-http", daemon=True)
     srv_thread.start()
 
     base_url = f"http://127.0.0.1:{port}/"
-    _wait_ready(f"http://127.0.0.1:{port}/api/app/info", timeout=15.0)
+    if not _wait_ready(f"http://127.0.0.1:{port}/api/app/info", timeout=15.0):
+        raise RuntimeError(f"VideoHot 本地服务启动失败，端口 {port}")
 
     state = {"window": None, "tray": None, "quitting": False, "tray_ready": False}
 
@@ -666,7 +679,9 @@ def main() -> int:
     server.set_desktop_focus_callback(show_window)
     server.set_desktop_quit_callback(shutdown_all)
 
-    if "--server-only" in sys.argv:
+    if "--server-only" in sys.argv or (sys.platform == "darwin" and use_browser_only):
+        if "--server-only" not in sys.argv:
+            webbrowser.open(base_url)
         try:
             while not state["quitting"]:
                 time.sleep(0.5)
@@ -690,6 +705,13 @@ def main() -> int:
         _accounts.trigger_wx_helper_async(force=False, only_if_wechat_running=True)
     except Exception:
         pass
+
+    if use_cocoa:
+        try:
+            macos_app.run(state, base_url, port, instance, show_window, shutdown_all)
+        finally:
+            shutdown_all()
+        return 0
 
     # Start Windows System Tray icon if pystray + Pillow are available
     tray_ready = False
@@ -718,7 +740,6 @@ def main() -> int:
         state["tray_ready"] = False
 
     # Prefer native frameless Edge WebView2 desktop window via pywebview
-    use_browser_only = "--browser" in sys.argv or os.environ.get("VCA_BROWSER_MODE") == "1"
     if not use_browser_only:
         try:
             import webview

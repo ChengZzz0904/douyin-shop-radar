@@ -1,8 +1,10 @@
-# Desktop client & Windows executable build dependencies
+# Desktop client and build dependencies
 -r requirements.txt
-pywebview>=5.3
-pystray>=0.19.5
+pywebview>=5.3; sys_platform != 'darwin'
+pywebview==6.2.1; sys_platform == 'darwin'
+pystray>=0.19.5; sys_platform != 'darwin'
 pillow>=10.4.0
 pyinstaller>=6.10.0
-playwright>=1.48.0
+playwright>=1.48.0; sys_platform != 'darwin'
+playwright==1.66.0; sys_platform == 'darwin'
 f2>=0.0.1.7

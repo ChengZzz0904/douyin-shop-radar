@@ -56,6 +56,8 @@ def set_quit_callback(cb: Callable[[], None] | None) -> None:
 
 def install_mode() -> str:
     if app_paths.is_frozen():
+        if sys.platform == 'darwin':
+            return 'macos'
         if app_paths.is_portable_mode():
             return "portable"
         if sys.platform.startswith("win"):
@@ -145,6 +147,8 @@ def parse_sha256sums(text: str) -> dict[str, str]:
 
 
 def _pick_release_assets(release: dict, mode: str) -> tuple[dict | None, dict | None]:
+    if mode == 'macos':
+        return None, None
     assets = release.get("assets") or []
     checksum_asset = None
     setup_asset = None
@@ -514,6 +518,8 @@ def _download_worker(info: dict, auto_install: bool) -> None:
 
 
 def start_download(*, auto_install: bool = True) -> dict:
+    if install_mode() == 'macos':
+        return {'ok': False, 'error': 'Mac 版请手动替换 VideoHot.app，或用适配后的源码重新构建'}
     with _LOCK:
         if _STATE["state"] in ("downloading", "verifying", "installing"):
             return get_status()

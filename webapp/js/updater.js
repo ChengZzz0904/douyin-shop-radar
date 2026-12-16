@@ -34,6 +34,7 @@ function fmtDate(iso) {
 }
 
 function modeLabel(mode) {
+  if (mode === 'macos') return 'macOS（手动更新）';
   if (mode === 'installer') return 'Windows 安装版（支持一键自动升级）';
   if (mode === 'portable') return 'Windows 绿色便携版（校验后自动定位压缩包）';
   return '源码开发运行模式';
@@ -135,6 +136,9 @@ function renderDialog() {
   let primaryAction = 'download';
   if (mode === 'portable') {
     primaryLabel = '下载并校验便携包';
+  } else if (mode === 'macos') {
+    primaryLabel = '查看上游发布说明';
+    primaryAction = 'open';
   } else if (mode === 'source') {
     primaryLabel = '前往 GitHub 下载';
     primaryAction = 'open';
@@ -276,7 +280,7 @@ export async function checkForUpdates({ force = false, silent = true, openIfAvai
     renderSettingsUpdaterCard();
 
     if (info.has_update) {
-      const shouldPopup = openIfAvailable || (!silent && !info.skipped) || (!hasAutoPrompted && !info.skipped);
+      const shouldPopup = openIfAvailable || (!silent && !info.skipped) || (info.install_mode !== 'macos' && !hasAutoPrompted && !info.skipped);
       if (shouldPopup) {
         hasAutoPrompted = true;
         openUpdateDialog();
@@ -305,7 +309,7 @@ function renderSettingsUpdaterCard() {
     : (info ? `当前 v${current} 已是最新版本` : `当前版本 v${current}`);
 
   card.innerHTML = `
-    <h2>软件版本与自动更新</h2>
+    <h2>${mode === 'macos' ? '软件版本与上游更新' : '软件版本与自动更新'}</h2>
     <div class="updater-settings-row">
       <div class="updater-settings-copy">
         <div class="updater-settings-title">
@@ -316,10 +320,10 @@ function renderSettingsUpdaterCard() {
       </div>
       <div class="updater-settings-actions">
         <button type="button" id="settingsCheckUpdateBtn">检查更新</button>
-        ${hasUpdate ? `<button type="button" class="primary" id="settingsOpenUpdateBtn">立即更新</button>` : ''}
+        ${hasUpdate ? `<button type="button" class="primary" id="settingsOpenUpdateBtn">${mode === 'macos' ? '查看更新' : '立即更新'}</button>` : ''}
       </div>
     </div>
-    <small>更新包将从 GitHub Releases 下载，并在安装前自动核对 <code>SHA256SUMS.txt</code>；升级过程不会覆盖你的对标账号、分类或口播数据。</small>
+    <small>${mode === 'macos' ? '这里显示上游项目的版本信息。Mac 版需手动替换 VideoHot.app，或用适配后的源码重新构建。' : '更新包将从 GitHub Releases 下载，并在安装前自动核对 <code>SHA256SUMS.txt</code>；升级过程不会覆盖你的对标账号、分类或口播数据。'}</small>
   `;
 
   card.querySelector('#settingsCheckUpdateBtn')?.addEventListener('click', async ev => {
@@ -365,7 +369,7 @@ export function initAutoUpdater() {
     .then(info => {
       if (btn && info?.version) {
         btn.dataset.version = info.version;
-        if (!latestInfo) latestInfo = { current_version: info.version, has_update: false, install_mode: info.frozen ? (info.portable ? 'portable' : 'installer') : 'source' };
+        if (!latestInfo) latestInfo = { current_version: info.version, has_update: false, install_mode: info.install_mode };
         syncAsideBadge();
         renderSettingsUpdaterCard();
       }

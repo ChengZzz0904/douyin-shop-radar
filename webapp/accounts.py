@@ -313,6 +313,8 @@ def wx(path, params=None):
                 if path != '/api/channels/status' and _wx_ready_clients(cfg) > 0:
                     raise FeedRateLimit('视频号助手响应超时，页面正忙，正在重试') from e
                 raise ValueError('电脑微信还没有可用的视频号页面。请在微信里点开「视频号」并保持窗口开启；如果已经开着，请关闭视频号窗口后重新打开。') from e
+            if sys.platform == 'darwin':
+                raise ValueError('请先启动兼容的本地 wx_channel 服务。Mac 版未内置视频号助手。') from e
             raise ValueError('无法启动视频号助手。请在弹出的系统管理员权限提示中点击「是」，或确认已安装 wx_channel。') from e
     if not isinstance(data, dict):
         raise ValueError('视频号助手返回了无法解析的内容')

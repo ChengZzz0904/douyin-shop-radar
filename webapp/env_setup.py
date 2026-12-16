@@ -14,6 +14,8 @@ import threading
 import time
 from pathlib import Path
 
+import app_paths
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
@@ -84,6 +86,11 @@ def setup_ffmpeg() -> dict:
 
 
 def setup_asr() -> dict:
+    if app_paths.is_frozen() and sys.platform == 'darwin':
+        import asr_worker
+        if asr_worker.is_available() and shutil.which('node'):
+            return {'ok': True, 'msg': '内置离线转写引擎已就绪'}
+        return {'ok': False, 'msg': '应用内的转写引擎或模型缺失，请重新安装完整的 macOS 版'}
     asr_dir = ROOT / 'tools' / 'local-asr'
     if not (asr_dir / 'package.json').is_file():
         return {'ok': False, 'msg': '缺少 tools/local-asr/package.json'}
@@ -99,6 +106,11 @@ def setup_asr() -> dict:
 
 
 def setup_douyin() -> dict:
+    if app_paths.is_frozen() and sys.platform == 'darwin':
+        from importlib.util import find_spec
+        if find_spec('f2') and find_spec('playwright'):
+            return {'ok': True, 'msg': '已内置同步组件，请确认已安装 Chrome 或 Edge'}
+        return {'ok': False, 'msg': '同步组件缺失，请重新安装完整的 macOS 版'}
     venv_dir = ROOT / '.venv-accounts'
     py_bin = venv_dir / ('Scripts/python.exe' if sys.platform.startswith('win') else 'bin/python')
     if not py_bin.is_file():

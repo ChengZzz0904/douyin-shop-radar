@@ -126,6 +126,8 @@ class UpdaterTests(unittest.TestCase):
             third = updater.check_for_updates(force=False)
             self.assertTrue(third["skipped"])
 
+    @patch.object(sys, 'platform', 'win32')
+    @patch.object(updater.subprocess, 'STARTUPINFO', MagicMock, create=True)
     def test_download_verifies_sha256_and_launches_installer(self):
         payload = b"MZ-FAKE-VIDEOHOT-INSTALLER-PAYLOAD" * 64
         digest = hashlib.sha256(payload).hexdigest()

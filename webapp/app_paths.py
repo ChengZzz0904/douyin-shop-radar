@@ -10,7 +10,8 @@ Design:
   * Executable directory is `Path(sys.executable).resolve().parent` (`EXE_DIR`).
   * Portable mode: if `VCA_DATA_DIR` is unset and `(EXE_DIR / 'portable.flag')`
     or `(EXE_DIR / 'data')` exists, user data lives in `EXE_DIR / 'data'`.
-  * Installed mode: user data lives in `%APPDATA%\\VideoHot` (Windows)
+  * Installed mode: user data lives in `%APPDATA%\\VideoHot` (Windows),
+    `~/Library/Application Support/VideoHot` (macOS),
     or `~/.local/share/videohot` (POSIX) so installing into
     `C:\\Program Files` works without admin write permissions and upgrades never
     overwrite user databases, cookies, or config.
@@ -47,7 +48,7 @@ def webapp_dir() -> Path:
 
 
 def is_portable_mode() -> bool:
-    if not is_frozen():
+    if not is_frozen() or sys.platform == 'darwin':
         return False
     ed = exe_dir()
     return (ed / "portable.flag").is_file() or (ed / "data").is_dir()
@@ -201,6 +202,14 @@ def inject_bundled_path() -> None:
                 s = str(sub)
                 if s not in extra:
                     extra.append(s)
+    if sys.platform == 'darwin':
+        # Finder does not inherit the shell's PATH. Share Playwright's Node with ASR.
+        if is_frozen():
+            driver = app_root() / 'playwright' / 'driver'
+            if (driver / 'node').is_file():
+                extra.append(str(driver))
+        if not is_frozen():
+            extra.extend(p for p in ('/opt/homebrew/bin', '/usr/local/bin') if Path(p).is_dir())
     if not extra:
         return
     current = os.environ.get("PATH", "")

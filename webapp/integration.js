@@ -1659,7 +1659,7 @@ $('accountForm').onsubmit=async e=>{
 
   const bindDesktopApi = () => {
     const apiBridge = window.pywebview?.api;
-    if (!apiBridge) return false;
+    if (!apiBridge?.start_drag) return false;
     document.documentElement.classList.add('is-desktop-app');
     try {
       const theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';

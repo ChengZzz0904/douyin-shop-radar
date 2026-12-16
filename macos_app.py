@@ -1,0 +1,102 @@
+"""Cocoa window and process lifetime for the VideoHot desktop client."""
+import fcntl
+import socket
+import subprocess
+import time
+import webbrowser
+
+import app_paths
+from app_meta import APP_DISPLAY_NAME
+
+
+def local_server(app, port):
+    from werkzeug.serving import make_server
+
+    # HTTPServer.server_bind() reverse-resolves the loopback address. On macOS
+    # that can block for a full DNS timeout. Werkzeug duplicates the open fd.
+    with socket.create_server(('127.0.0.1', port)) as listener:
+        return make_server('127.0.0.1', port, app, threaded=True, fd=listener.fileno())
+
+
+def lock_instance(data_dir, focus):
+    path = data_dir / 'desktop.lock'
+    handle = path.open('a+', encoding='ascii')
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        # The first launch may still be starting its HTTP server and window.
+        for _ in range(100):
+            port = path.read_text(encoding='ascii').strip()
+            if port.isdigit() and focus(int(port)):
+                return None
+            time.sleep(0.1)
+        raise RuntimeError('VideoHot 已在运行，但主窗口未响应')
+    handle.truncate(0)
+    return handle
+
+
+def run(state, url, port, instance, show_window, shutdown):
+    import AppKit
+    import webview
+    from PyObjCTools import AppHelper
+    from webview.menu import Menu, MenuAction
+
+    class VideoHotDelegate(AppKit.NSObject):
+        def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):
+            show_window()
+            return True
+
+        def applicationShouldTerminate_(self, app):
+            # Let webview.start() return so the server and workers get a clean shutdown.
+            AppHelper.callAfter(shutdown)
+            return AppKit.NSTerminateCancel
+
+        def applicationSupportsSecureRestorableState_(self, app):
+            return True
+
+    delegate = VideoHotDelegate.alloc().init()
+    AppKit.NSApplication.sharedApplication()
+    screen = AppKit.NSScreen.mainScreen().visibleFrame().size
+    webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = True
+    webview.settings['ALLOW_DOWNLOADS'] = True
+    win = webview.create_window(
+        APP_DISPLAY_NAME, url, width=min(1440, int(screen.width * .93)),
+        height=min(940, int(screen.height * .90)), min_size=(800, 540),
+        text_select=True, background_color='#090b10',
+    )
+    state['window'] = win
+
+    def configure_window():
+        AppKit.NSApp.setDelegate_(delegate)
+        win.native.setFrameAutosaveName_('VideoHotMainWindow')
+        view_menu = AppKit.NSMenu.alloc().initWithTitle_('窗口')
+        menu_item = AppKit.NSApp.mainMenu().addItemWithTitle_action_keyEquivalent_('窗口', None, '')
+        menu_item.setSubmenu_(view_menu)
+        view_menu.addItemWithTitle_action_keyEquivalent_('最小化', 'performMiniaturize:', 'm')
+        view_menu.addItemWithTitle_action_keyEquivalent_('关闭窗口', 'performClose:', 'w')
+        instance.write(str(port))
+        instance.flush()
+
+    def hide_on_close():
+        if not state['quitting']:
+            win.hide()
+            return False
+        return True
+
+    win.events.shown += lambda: AppHelper.callAfter(configure_window)
+    win.events.closing += hide_on_close
+    data = app_paths.data_dir()
+    menu = [Menu('__app__', [
+        MenuAction('显示主窗口', show_window),
+        MenuAction('在浏览器中打开', lambda: webbrowser.open(url)),
+        MenuAction('打开数据目录', lambda: subprocess.Popen(['/usr/bin/open', str(data)])),
+    ])]
+    labels = {
+        'about': '关于', 'services': '服务', 'view': '显示', 'edit': '编辑',
+        'hide': '隐藏', 'hideOthers': '隐藏其他应用', 'showAll': '全部显示',
+        'quit': '退出', 'fullscreen': '进入全屏', 'cut': '剪切', 'copy': '复制',
+        'paste': '粘贴', 'selectAll': '全选',
+    }
+    webview.start(gui='cocoa', private_mode=False, storage_path=str(data / 'webview-cache'),
+                  menu=menu, localization={'cocoa.menu.' + k: v for k, v in labels.items()})

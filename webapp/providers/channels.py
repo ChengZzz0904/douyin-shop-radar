@@ -142,6 +142,10 @@ def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
             summary = '未检测到电脑微信运行'
             hint = '请先打开电脑微信并点开「视频号」，开启后将自动连接'
             message = '未检测到电脑微信运行；请先打开电脑微信并点开「视频号」窗口'
+        elif sys.platform == 'darwin':
+            summary = '未连接视频号助手'
+            hint = 'Mac 版未内置助手。同步视频号需单独运行兼容的本地 wx_channel 服务。'
+            message = hint
         else:
             summary = '视频号助手未启动或正在初始化'
             hint = '请确认 Windows 授权提示已点击「是」，并打开电脑微信「视频号」窗口'
@@ -219,13 +223,14 @@ def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
             'connection_message': message,
         }
     elif injection.get('started') is False:
-        message = '助手缺少运行权限，请重新启动项目并确认 Windows 授权提示'
+        message = ('请检查本地视频号助手的运行状态与权限' if sys.platform == 'darwin'
+                   else '助手缺少运行权限，请重新启动项目并确认 Windows 授权提示')
         health_item = {
             'key': 'channels',
             'label': '微信视频号助手',
             'status': 'warn',
             'summary': '助手缺少运行权限',
-            'hint': '请重启应用并在 Windows 系统授权提示中点击「是」',
+            'hint': message if sys.platform == 'darwin' else '请重启应用并在 Windows 系统授权提示中点击「是」',
             'connection_message': message,
         }
     elif finder:

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="webapp/brand.svg" width="84" height="84" alt="VideoHot Logo" />
   <h1>VideoHot</h1>
-  <p><strong>本地优先的 Windows 原生短视频对标、热点增速雷达、离线口播转写与 Obsidian 知识沉淀工作台</strong></p>
+  <p><strong>支持 macOS 与 Windows 的本地短视频对标、热点增速雷达、离线口播转写与 Obsidian 知识沉淀工作台</strong></p>
 
   <p>
     <a href="https://github.com/konlu/VideoHot/releases/latest">
@@ -10,6 +10,7 @@
     <a href="https://github.com/konlu/VideoHot/actions/workflows/ci.yml">
       <img src="https://img.shields.io/github/actions/workflow/status/konlu/VideoHot/ci.yml?style=flat-square&label=CI" alt="CI Status" />
     </a>
+    <img src="https://img.shields.io/badge/macOS-14%2B%20arm64%20%7C%20x86__64-097769?style=flat-square" alt="macOS 14+ arm64 / x86_64" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square" alt="Windows x64" />
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" alt="MIT License" />
@@ -22,6 +23,10 @@
 </div>
 
 ---
+
+## macOS 版
+
+macOS 14 及以上可从源码构建 Apple 芯片（arm64）或 Intel（x86_64）版本。安装、兼容性说明和构建步骤见 [macOS 使用与构建说明](docs/macOS.md)。
 
 ## 界面预览
 
@@ -52,6 +57,7 @@
 
 ## 核心特性
 
+- **原生 macOS 桌面客户端**：使用 Cocoa 与 WKWebView，支持程序坞恢复、原生菜单、关闭窗口后继续后台任务和 Finder 定位文件。
 - **原生 Windows 桌面客户端**：基于 Edge WebView2（`pywebview`）+ 系统托盘（`pystray`），无浏览器地址栏与控制台黑框；关闭窗口自动最小化到托盘，后台定时巡检与转写队列不中断。
 - **对标账号与分类管理**：支持抖音与微信视频号创作者追踪，提供账号分类增删改合并、批量调整分类、星标置顶、全文检索（发布文案 / 口播逐字稿 / AI 分析）与变现排期画像。
 - **雷达与发现（增速 & 自动盯盘）**：基于本地历史快照对比 24 小时 / 7 天点赞增速与超平时爆发倍数，支持按账号分类筛选、分赛道分组与左侧快速定位条，可开启无人值守定时盯盘。
@@ -60,7 +66,7 @@
   - 支持接入任意 OpenAI 兼容大模型（DeepSeek / OpenAI / 豆包 / 通义千问等），识别带货线索的同时可选对口播同音错别字进行上下文温和纠偏（保留原话口吻、不改写内容）。
   - 统一抽屉式文案阅读器支持**一键复制文案**与**一键导出 Obsidian Markdown**。
 - **单条链接采集**：直接粘贴抖音、B站、YouTube 分享文案或链接列表，批量下载并提取口播逐字稿，可自定义本地音视频留存目录并一键清理原片释放磁盘。
-- **数据完全本地化与隔离**：安装版用户数据库、设置、Cookie、缓存独立存放在 `%APPDATA%\VideoHot\`，便携版存放在同级 `data/` 目录；软件覆盖升级不丢数据，不上传任何账号信息与密钥到云端。
+- **数据完全本地化与隔离**：Windows 安装版数据存放在 `%APPDATA%\VideoHot\`，便携版存放在同级 `data/` 目录；macOS 数据存放在 `~/Library/Application Support/VideoHot/`。软件升级不覆盖用户数据库、设置或 Cookie，也不会上传账号信息与密钥。
 - **内置本地 MCP Server**：通过 `mcp_server.py` 将本地对标库、逐字稿与起量雷达暴露给 Claude Code / Cursor / Antigravity 等 AI Agent 直接检索分析。
 
 ---
@@ -82,7 +88,7 @@
 | 桌面端 / Node / FFmpeg / 本地 ASR 框架 | **已内置于安装包** | 打开即用，无需手工安装 |
 | 离线语音模型（SenseVoice + VAD，约 230 MB） | **已内置于安装包** | 安装即完整离线可用，首条视频无需联网下载模型 |
 | 抖音主页同步 | 软件内填写你的抖音 Cookie | 仅保存在本机 SQLite，不回显、不上传 |
-| 微信视频号同步 | 搭配本地微信 PC 端；安装包已内置视频号助手 [wx_channel](https://github.com/nobiyou/wx_channel) | 首次使用时允许一次 `VideoHot.exe` 的管理员权限，然后在微信里打开「视频号」窗口即可连接；微信 4.2+ 若提示「新版视频号模式」，按提示从托盘退出微信后点「一键修复视频号」 |
+| 微信视频号同步 | Windows 安装包内置 [wx_channel](https://github.com/nobiyou/wx_channel)；macOS 需兼容的视频号本地服务 | Windows 首次使用需允许管理员权限；macOS 请配置本地服务地址 |
 | AI 带货识别 & 同音错字校对 | 软件内填写任意 OpenAI 兼容 API Key | 不配 Key 也可正常使用全部本地转写与雷达功能 |
 
 ### 被杀毒软件误报 / 拦截怎么办
@@ -130,7 +136,9 @@ VideoHot 是未做商业代码签名的开源程序，内置的视频号助手�
 
 ### 1. 环境准备与源码启动
 
-要求：Windows 10/11 (x64)、Python 3.11+、Node.js 20+、FFmpeg。
+Windows：Windows 10/11 (x64)、Python 3.11+、Node.js 20+、FFmpeg。
+
+macOS：Python 3.12、Node.js 22 或 24、npm 与 Xcode 命令行工具；构建要求和两种芯片的步骤见 [macOS 使用与构建说明](docs/macOS.md)。
 
 ```powershell
 git clone https://github.com/konlu/VideoHot.git
@@ -187,7 +195,9 @@ git push origin v1.0.0
 
 ```text
 VideoHot/
-├── desktop_app.py              # Windows 原生 WebView2 + 系统托盘桌面入口
+├── desktop_app.py              # Windows 与 macOS 共用的桌面入口
+├── macos_app.py                # Cocoa 窗口与应用菜单
+├── packaging/build_macos.sh    # macOS arm64 / x86_64 构建脚本
 ├── main.py                     # 单条链接采集 CLI 入口
 ├── vca_batch.py                # 批量提取处理核心
 ├── mcp_server.py               # 本地 MCP Server（供 AI Agent 调用）

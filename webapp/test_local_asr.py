@@ -19,7 +19,7 @@ class LocalASRTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             def command(args, **kwargs):
-                if args[0] == 'ffmpeg':
+                if Path(args[0]).stem == 'ffmpeg':
                     with wave.open(args[-1], 'wb') as audio:
                         audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
                         audio.writeframes(b'\0\0' * 16000 * 61)
