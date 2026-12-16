@@ -64,6 +64,7 @@ if (-not $SkipTests) {
     Invoke-Py @("webapp\test_collector_asr.py")
     Invoke-Py @("webapp\test_updater.py")
     Invoke-Py @("webapp\test_wechat_finder.py")
+    Invoke-Py @("webapp\test_wx_launch.py")
     if (Get-Command node -ErrorAction SilentlyContinue) {
         & node --test webapp\test_submission.cjs
         if ($LASTEXITCODE -ne 0) { throw "Node tests failed" }
@@ -78,6 +79,7 @@ $DistDir = Join-Path $RepoRoot "dist\VideoHot"
 $BuildDir = Join-Path $RepoRoot "build"
 if (Test-Path $DistDir) { Remove-Item $DistDir -Recurse -Force }
 if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }
+$env:VIDEOHOT_VERSION = $Version
 Invoke-Py @("-m", "PyInstaller", "--noconfirm", "--clean", "packaging\videohot.spec")
 
 if (-not (Test-Path (Join-Path $DistDir "VideoHot.exe"))) {

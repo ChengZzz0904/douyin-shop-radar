@@ -9,7 +9,7 @@
 - Single-instance guard brings the existing window to front instead of colliding.
 - Supports `--douyin-worker` / `--yt-dlp-worker` sub-modes so frozen PyInstaller
   builds can run Douyin sync and Bilibili/YouTube downloads without a separate
-  Python environment.
+  Python environment, and `--wx-helper-launch` for the elevated wx_channel start.
 """
 from __future__ import annotations
 
@@ -123,6 +123,11 @@ def _run_mcp_worker() -> int:
 
 if "--mcp" in sys.argv:
     raise SystemExit(_run_mcp_worker())
+
+
+if "--wx-helper-launch" in sys.argv:
+    import wx_launch
+    raise SystemExit(wx_launch.main())
 
 
 import app_paths  # noqa: E402

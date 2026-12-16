@@ -37,6 +37,7 @@ jobs:
           python webapp/test_window_geometry.py
           python webapp/test_workspace.py
           python webapp/test_wechat_finder.py
+          python webapp/test_wx_launch.py
 
       - name: Run JavaScript syntax & submission tests
         run: |

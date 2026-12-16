@@ -82,8 +82,18 @@
 | 桌面端 / Node / FFmpeg / 本地 ASR 框架 | **已内置于安装包** | 打开即用，无需手工安装 |
 | 离线语音模型（SenseVoice + VAD，约 230 MB） | **已内置于安装包** | 安装即完整离线可用，首条视频无需联网下载模型 |
 | 抖音主页同步 | 软件内填写你的抖音 Cookie | 仅保存在本机 SQLite，不回显、不上传 |
-| 微信视频号同步 | 搭配本地微信 PC 端；安装包已内置视频号助手 [wx_channel](https://github.com/nobiyou/wx_channel) | 首次使用时允许管理员权限，然后在微信里打开「视频号」窗口即可连接；微信 4.2+ 若提示「新版视频号模式」，按提示从托盘退出微信后点「一键修复视频号」 |
+| 微信视频号同步 | 搭配本地微信 PC 端；安装包已内置视频号助手 [wx_channel](https://github.com/nobiyou/wx_channel) | 首次使用时允许一次 `VideoHot.exe` 的管理员权限，然后在微信里打开「视频号」窗口即可连接；微信 4.2+ 若提示「新版视频号模式」，按提示从托盘退出微信后点「一键修复视频号」 |
 | AI 带货识别 & 同音错字校对 | 软件内填写任意 OpenAI 兼容 API Key | 不配 Key 也可正常使用全部本地转写与雷达功能 |
+
+### 被杀毒软件误报 / 拦截怎么办
+
+VideoHot 是未做商业代码签名的开源程序，内置的视频号助手又需要管理员权限、本地代理与证书才能读取微信视频号页面，这类组合容易被杀毒软件的机器学习规则误判（名称通常带 `!ml`，例如 `Trojan:Win32/Bearfoos.A!ml`）。源码完全公开，发版由 GitHub Actions 从源码自动构建。
+
+1. **确认安装包来源**：只从本仓库 [Releases](https://github.com/konlu/VideoHot/releases/latest) 下载，并用同页的 `SHA256SUMS.txt` 核对：`Get-FileHash .\VideoHot-vX.Y.Z-Setup.exe`。
+2. **Windows 已保护你的电脑（SmartScreen）**：点「更多信息」→「仍要运行」。
+3. **被 Microsoft Defender 隔离 / 删除**：打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，找到 VideoHot 相关条目 →「操作」→「允许」或「还原」；若程序文件已被删除，允许后重新安装一次即可。
+4. **管理员权限确认框**：首次连接视频号时会弹出一次 `VideoHot.exe` 的管理员确认，用于启动视频号助手；拒绝只影响视频号功能，抖音与本地转写不受影响。
+5. 欢迎把误报样本提交到 [Microsoft 安全情报](https://www.microsoft.com/en-us/wdsi/filesubmission)（选择 *Incorrectly detected*），帮助后续版本更快被放行。
 
 ---
 
@@ -164,7 +174,7 @@ node --test webapp/test_submission.cjs
 
 ### 4. GitHub Actions 自动发版
 
-推送 `v*` 标签即可触发 `.github/workflows/release.yml`，自动在 `windows-latest` 上完成审计、测试、打包并发布 `Setup.exe`、`Portable-win64.zip` 与 `SHA256SUMS.txt` 到 GitHub Releases：
+推送 `v*` 标签即可触发 `.github/workflows/release.yml`，自动在 `windows-latest` 上完成审计、测试、从源码编译 PyInstaller 启动器（降低杀毒软件误报）、打包并发布 `Setup.exe`、`Portable-win64.zip` 与 `SHA256SUMS.txt` 到 GitHub Releases：
 
 ```bash
 git tag v1.0.0

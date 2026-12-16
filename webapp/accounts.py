@@ -185,17 +185,11 @@ def _popen_wx_helper():
         return False
     cfg = _ensure_wx_runtime_config(exe)
     if sys.platform == 'win32':
-        subprocess.Popen(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-                          '-File', str(HERE / 'start_wx_channel.ps1'),
-                          '-HelperExe', str(exe), '-ConfigFile', str(cfg)],
-                         creationflags=subprocess.CREATE_NO_WINDOW)
-        return True
-    flags = 0
-    if sys.platform == 'win32':
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        import wx_launch
+        return wx_launch.launch(exe, cfg, wx_helper_port())
     subprocess.Popen([str(exe), '--config', str(cfg)], cwd=str(exe.parent),
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     stdin=subprocess.DEVNULL, creationflags=flags)
+                     stdin=subprocess.DEVNULL)
     return True
 
 

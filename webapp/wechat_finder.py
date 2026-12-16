@@ -3,14 +3,12 @@
 WeChat 4.2 renders 视频号 natively when engineConfig.json has featureSwitch.handleFinder=true, so the
 channels.weixin.qq.com page never loads and wx_channel cannot inject. Setting it to false restores the web page.
 """
-import ctypes
 import json
 import os
 import re
 import shutil
 import sys
 import time
-from ctypes import wintypes
 from pathlib import Path
 
 BACKUP_SUFFIX = '.wx-channel.bak'
@@ -73,76 +71,17 @@ def finder_status(root=None, *, use_cache: bool = True) -> dict:
     return {**value, 'native_configs': list(native)}
 
 
-def _kernel32():
-    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
-    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    k32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
-    k32.OpenProcess.restype = wintypes.HANDLE
-    k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
-    k32.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
-                                               ctypes.POINTER(wintypes.DWORD))
-    k32.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ProcessEntry))
-    k32.Process32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ProcessEntry))
-    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
-    return k32
-
-
-class _ProcessEntry(ctypes.Structure):
-    _fields_ = [
-        ('dwSize', wintypes.DWORD),
-        ('cntUsage', wintypes.DWORD),
-        ('th32ProcessID', wintypes.DWORD),
-        ('th32DefaultHeapID', ctypes.c_void_p),
-        ('th32ModuleID', wintypes.DWORD),
-        ('cntThreads', wintypes.DWORD),
-        ('th32ParentProcessID', wintypes.DWORD),
-        ('pcPriClassBase', ctypes.c_long),
-        ('dwFlags', wintypes.DWORD),
-        ('szExeFile', wintypes.WCHAR * 260),
-    ]
-
-
-def _processes(k32) -> list:
-    snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
-    if not snap or snap == wintypes.HANDLE(-1).value:
-        raise OSError('process snapshot failed')
-    try:
-        entry = _ProcessEntry()
-        entry.dwSize = ctypes.sizeof(_ProcessEntry)
-        found = []
-        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
-        while ok:
-            found.append((int(entry.th32ProcessID), str(entry.szExeFile or '').lower()))
-            ok = k32.Process32NextW(snap, ctypes.byref(entry))
-        return found
-    finally:
-        k32.CloseHandle(snap)
-
-
-def _image_path(k32, pid: int) -> str:
-    handle = k32.OpenProcess(0x1000, False, pid)
-    if not handle:
-        return ''
-    try:
-        size = wintypes.DWORD(1024)
-        buf = ctypes.create_unicode_buffer(size.value)
-        return buf.value if k32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)) else ''
-    finally:
-        k32.CloseHandle(handle)
-
-
 def personal_wechat_running():
     """True while personal WeChat or its WeChatAppEx children run; WeCom (企业微信) WeChatAppEx is ignored."""
     if not sys.platform.startswith('win'):
         return None
     try:
-        k32 = _kernel32()
-        for pid, name in _processes(k32):
+        import win_process
+        for pid, name in win_process.processes():
             if name in ('weixin.exe', 'wechat.exe'):
                 return True
             if name == 'wechatappex.exe':
-                path = _image_path(k32, pid).lower()
+                path = win_process.image_path(pid).lower()
                 if not path or '\\wxwork\\' not in path:
                     return True
         return False

@@ -1,11 +1,41 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller --onedir spec for VideoHot native Windows desktop client."""
+import os
+import re
+import sys
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+)
 
 ROOT = Path(SPECPATH).resolve().parent
 WEBAPP = ROOT / "webapp"
 ICON = ROOT / "packaging" / "icon.ico"
+
+sys.path.insert(0, str(WEBAPP))
+from app_meta import APP_DISPLAY_NAME, APP_NAME, APP_VERSION, GITHUB_REPO
+
+VERSION = os.environ.get("VIDEOHOT_VERSION") or APP_VERSION
+_nums = [int(n) for n in re.findall(r"\d+", VERSION)[:4]]
+VERSION_TUPLE = tuple(_nums + [0] * (4 - len(_nums)))
+VERSION_INFO = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=VERSION_TUPLE, prodvers=VERSION_TUPLE),
+    kids=[
+        StringFileInfo([StringTable("080404b0", [
+            StringStruct("CompanyName", "VideoHot Open Source"),
+            StringStruct("FileDescription", f"{APP_DISPLAY_NAME} 视频号/抖音内容分析桌面客户端"),
+            StringStruct("FileVersion", VERSION),
+            StringStruct("InternalName", APP_NAME),
+            StringStruct("LegalCopyright", "Copyright (c) 2026 konlu. MIT License."),
+            StringStruct("OriginalFilename", f"{APP_NAME}.exe"),
+            StringStruct("ProductName", APP_DISPLAY_NAME),
+            StringStruct("ProductVersion", VERSION),
+            StringStruct("Comments", f"https://github.com/{GITHUB_REPO}"),
+        ])]),
+        VarFileInfo([VarStruct("Translation", [0x0804, 1200])]),
+    ],
+)
 
 datas = [
     (str(WEBAPP / "workspace.html"), "webapp"),
@@ -17,7 +47,6 @@ datas = [
     (str(WEBAPP / "motion.js"), "webapp"),
     (str(WEBAPP / "brand.svg"), "webapp"),
     (str(WEBAPP / "asr_daemon.mjs"), "webapp"),
-    (str(WEBAPP / "start_wx_channel.ps1"), "webapp"),
     (str(WEBAPP / "config.example.json"), "webapp"),
     (str(WEBAPP / "js"), "webapp/js"),
     (str(ROOT / "scripts"), "scripts"),
@@ -57,6 +86,8 @@ hiddenimports = [
     "updater",
     "vca_batch",
     "wechat_finder",
+    "win_process",
+    "wx_launch",
     "mcp_server",
     "providers",
     "providers.base",
@@ -111,6 +142,7 @@ exe = EXE(
     console=False,
     disable_windowed_traceback=True,
     icon=str(ICON) if ICON.is_file() else None,
+    version=VERSION_INFO,
 )
 
 coll = COLLECT(

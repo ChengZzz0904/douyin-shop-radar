@@ -47,6 +47,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-desktop.txt
 
+      # The prebuilt PyInstaller bootloader is shared with countless malware samples, which makes ML-based
+      # antivirus engines (e.g. Defender's Bearfoos.A!ml) flag the app; a locally compiled one avoids that.
+      - name: Rebuild PyInstaller bootloader from source
+        shell: pwsh
+        env:
+          PYINSTALLER_COMPILE_BOOTLOADER: "1"
+        run: |
+          $runw = { python -c "import os, PyInstaller; print(os.path.join(os.path.dirname(PyInstaller.__file__), 'bootloader', 'Windows-64bit-intel', 'runw.exe'))" }
+          $before = (Get-FileHash (& $runw).Trim()).Hash
+          $pyiVer = (python -c "import PyInstaller; print(PyInstaller.__version__)").Trim()
+          pip install --force-reinstall --no-deps --no-binary=pyinstaller "pyinstaller==$pyiVer"
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller source build failed" }
+          $after = (Get-FileHash (& $runw).Trim()).Hash
+          if ($after -eq $before) { throw "Bootloader was not rebuilt (runw.exe hash unchanged)" }
+          Write-Host "PyInstaller $pyiVer bootloader rebuilt: $before -> $after"
+
       - name: Ensure FFmpeg is available for bundling
         shell: pwsh
         run: |
