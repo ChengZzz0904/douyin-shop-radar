@@ -164,9 +164,14 @@ def _ensure_wx_runtime_config(exe: Path) -> Path:
         f'log_file: "{log_yaml}"\n'
         'radar_enabled: false\n'
         'cloud_enabled: false\n'
+        # WeChat 4.2+ renders Channels natively (LiteApp) unless handleFinder is off; web mode restores the injectable page.
+        'finder_mode: web\n'
+        'finder_config: ""\n'
         'allowed_origins:\n'
         '  - "http://127.0.0.1:2025"\n'
         '  - "http://localhost:2025"\n'
+        '  - "http://127.0.0.1:2026"\n'
+        '  - "http://localhost:2026"\n'
         '  - "https://channels.weixin.qq.com"\n'
         '  - "https://mp.weixin.qq.com"\n',
         encoding='utf-8',
@@ -942,7 +947,23 @@ def register(app, load_config, notes, llm, vca):
         data['wechat_running'] = probe['wechat_running']
         data['message'] = probe['message']
         data['health_item'] = probe['health_item']
+        data['finder'] = probe.get('finder')
         return jsonify(ok=True, data=data)
+
+    @api.post('/api/library/channels/finder-fix')
+    def finder_fix():
+        import wechat_finder
+        try:
+            result = wechat_finder.switch_to_web()
+        except wechat_finder.WeChatRunning as e:
+            return jsonify(ok=False, error=str(e), wechat_running=True), 409
+        if result['failed'] and not result['changed']:
+            return jsonify(ok=False, error='微信视频号配置修改失败：' + result['failed'][0]['error'], **result), 500
+        if result['changed']:
+            message = f'已切换 {len(result["changed"])} 份微信视频号配置（原配置已备份），请重新打开电脑微信并点开「视频号」。'
+        else:
+            message = '微信视频号已经是网页模式，无需修复；请重新打开电脑微信并点开「视频号」。'
+        return jsonify(ok=True, message=message, **result)
 
     @api.get('/api/library/search')
     def search():

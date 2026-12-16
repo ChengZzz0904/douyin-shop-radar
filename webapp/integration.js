@@ -96,6 +96,30 @@ function syncWxHealthItem(data) {
     window.VcaHealthSync.updateItem('channels', data.health_item);
   }
 }
+async function fixWxFinder(button) {
+  if (button) button.disabled = true;
+  try {
+    const response = await api('library/channels/finder-fix', 'POST', {});
+    toast(response.message);
+  } catch(error) {
+    toast(error.message);
+  } finally {
+    if (button) button.disabled = false;
+    updateWxConnection({ start: 'auto', manual: true });
+  }
+}
+window.fixWxFinder = fixWxFinder;
+function showWxMessage(el, message, data) {
+  if (!el) return;
+  el.textContent = message;
+  if (!data?.finder) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'primary sm';
+  button.textContent = '一键修复视频号';
+  button.addEventListener('click', () => fixWxFinder(button));
+  el.append(' ', button);
+}
 const connectedSearch = searchWx;
 searchWx = async function() {
   if(wxSearchBusy) return;
@@ -105,7 +129,7 @@ searchWx = async function() {
     syncWxHealthItem(response.data);
     if(!(response.data?.search_ready_clients > 0)) {
       wxPendingSearch=true;
-      $('results').textContent=response.data?.message || '等待微信视频号连接，连接成功后自动搜索';
+      showWxMessage($('results'), response.data?.message || '等待微信视频号连接，连接成功后自动搜索', response.data);
       scheduleWxPoll(1200);
       return;
     }
@@ -135,11 +159,13 @@ async function updateWxConnection(opts) {
     const response = await api('library/connection' + startParam);
     const data = response.data || {};
     const message = data.message || '正在检测视频号连接';
-    if ($('connectionResult')) $('connectionResult').textContent = message;
+    showWxMessage($('connectionResult'), message, data);
     syncWxHealthItem(data);
     if (searching && wxPendingSearch) {
       if (data.search_ready_clients > 0) await searchWx();
-      else $('results').textContent = message;
+      else showWxMessage($('results'), message, data);
+    } else if (searching && data.finder) {
+      showWxMessage($('results'), message, data);
     }
     if (data.starting) nextDelay = 1200;
     else if (!(data.search_ready_clients > 0)) nextDelay = 1500;

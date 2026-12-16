@@ -7,7 +7,7 @@ if ($HelperExe -and (Test-Path -LiteralPath $HelperExe)) {
     $helperExe = (Resolve-Path -LiteralPath $HelperExe).Path
     $helperDir = Split-Path -Parent $helperExe
 } else {
-    $helperDir = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools\wx_channel-v5.7.9\app'
+    $helperDir = Join-Path (Split-Path $PSScriptRoot -Parent) 'tools\wx_channel-v5.7.23\app'
     $helperExe = Join-Path $helperDir 'wx_channel.exe'
 }
 $configFile = if ($ConfigFile -and (Test-Path -LiteralPath $ConfigFile)) {

@@ -56,6 +56,7 @@ hiddenimports = [
     "transcripts",
     "updater",
     "vca_batch",
+    "wechat_finder",
     "mcp_server",
     "providers",
     "providers.base",

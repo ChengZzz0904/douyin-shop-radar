@@ -43,7 +43,10 @@ function renderItem(item) {
   const installBtn = needsInstall && INSTALL_ACTION[item.key]
     ? `<button type="button" class="primary sm health-install" data-install-target="${escapeHtml(item.key)}">${escapeHtml(INSTALL_ACTION[item.key].label)}</button>`
     : '';
-  const target = !installBtn && status !== 'ok' ? ACTION_TARGET[item.key] : null;
+  const fixBtn = status !== 'ok' && item.action === 'fix-finder'
+    ? '<button type="button" class="primary sm health-jump" data-health-action="fix-finder">一键修复视频号</button>'
+    : '';
+  const target = !installBtn && !fixBtn && status !== 'ok' ? ACTION_TARGET[item.key] : null;
   const jumpBtn = target
     ? (target.action
       ? `<button type="button" class="ghost sm health-jump" data-health-action="${escapeHtml(target.action)}">${escapeHtml(target.label)}</button>`
@@ -61,7 +64,7 @@ function renderItem(item) {
         <div class="health-summary">${escapeHtml(item.summary)}</div>
         ${item.hint ? `<small class="health-hint">${escapeHtml(item.hint)}</small>` : ''}
       </div>
-      ${installBtn || jumpBtn}
+      ${fixBtn || installBtn || jumpBtn}
     </li>`;
 }
 
@@ -129,6 +132,9 @@ export async function mountSettingsHealth(settingsEl) {
         }
       });
     });
+    root.querySelectorAll('[data-health-action="fix-finder"]').forEach(b => {
+      b.addEventListener('click', () => window.fixWxFinder?.(b));
+    });
   };
 
   const renderSummaryAndActions = () => {
@@ -170,8 +176,9 @@ export async function mountSettingsHealth(settingsEl) {
       prev.status === normalized.status &&
       prev.summary === normalized.summary &&
       (prev.hint || '') === (normalized.hint || '') &&
+      (prev.action || '') === (normalized.action || '') &&
       prev.label === normalized.label;
-    currentItems[idx] = { ...prev, ...normalized };
+    currentItems[idx] = { ...prev, ...normalized, action: normalized.action };
     if (unchanged) return true;
     const list = panel.querySelector('#healthList');
     const existing = list?.querySelector(`li[data-health-key="${key}"]`);

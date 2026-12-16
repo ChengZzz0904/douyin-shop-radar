@@ -96,6 +96,40 @@ def _is_local_port_open(url: str, timeout: float = 0.2) -> bool:
         return False
 
 
+FINDER_FIX_ACTION = 'fix-finder'
+
+
+def native_finder_status():
+    """WeChat 4.2+ native Channels status when it blocks the helper, else None."""
+    try:
+        import wechat_finder
+        status = wechat_finder.finder_status()
+        if status['mode'] != 'native':
+            return None
+        return {**status, 'wechat_running': wechat_finder.personal_wechat_running() is not False}
+    except Exception:
+        return None
+
+
+def _finder_health(finder: dict):
+    if finder['wechat_running']:
+        message = ('检测到电脑微信是新版视频号模式（微信 4.2+），助手读不到视频号页面。'
+                   '请从托盘右键「退出微信」，再点「一键修复视频号」，然后重新打开微信和视频号')
+        summary = '微信新版视频号模式需要切换，请先完全退出微信'
+    else:
+        message = '检测到微信新版视频号模式且微信已退出，点「一键修复视频号」后重新打开微信和视频号即可连接'
+        summary = '微信新版视频号模式需要切换，微信已退出，可以一键修复'
+    return message, {
+        'key': 'channels',
+        'label': '微信视频号助手',
+        'status': 'warn',
+        'summary': summary,
+        'hint': '微信 4.2 起视频号默认用原生界面打开，需切回网页版才能被助手读取；修复前会自动备份微信配置',
+        'connection_message': message,
+        'action': FINDER_FIX_ACTION,
+    }
+
+
 def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
     """Single authoritative fast probe shared by /api/health and /api/library/connection."""
     wx_api = str((cfg or {}).get('wx_api') or 'http://127.0.0.1:2026').rstrip('/')
@@ -103,6 +137,7 @@ def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
     wechat_running = is_wechat_running()
 
     if not _is_local_port_open(wx_api, timeout=0.2):
+        finder = native_finder_status()
         if wechat_running is False:
             summary = '未检测到电脑微信运行'
             hint = '请先打开电脑微信并点开「视频号」，开启后将自动连接'
@@ -119,6 +154,8 @@ def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
             'hint': hint,
             'connection_message': message,
         }
+        if finder:
+            health_item['action'] = FINDER_FIX_ACTION
         return {
             'listening': False,
             'live_clients': 0,
@@ -127,6 +164,7 @@ def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
             'search_ready_clients': 0,
             'message': message,
             'health_item': health_item,
+            'finder': finder,
             'raw': {},
         }
 
@@ -157,6 +195,7 @@ def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
             'search_ready_clients': 0,
             'message': message,
             'health_item': health_item,
+            'finder': None,
             'raw': {},
         }
 
@@ -165,6 +204,9 @@ def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
     live = int(state['live'])
     stale = int(state['stale'])
     wx_running = state['wechat_running']
+    # A page that connected before (stale) proves the web path works, so only a never-connected helper is blamed on it.
+    never_connected = live == 0 and (stale == 0 or wx_running is False)
+    finder = native_finder_status() if never_connected and injection.get('started') is not False else None
 
     if live > 0:
         message = f'视频号已连接（{live} 个活跃页面），可以搜索账号'
@@ -186,6 +228,8 @@ def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
             'hint': '请重启应用并在 Windows 系统授权提示中点击「是」',
             'connection_message': message,
         }
+    elif finder:
+        message, health_item = _finder_health(finder)
     elif wx_running is False:
         message = '未检测到电脑微信运行；请先打开电脑微信并点开「视频号」窗口'
         health_item = {
@@ -225,6 +269,7 @@ def probe_channels_status(cfg: dict, *, timeout: float = 0.8) -> dict:
         'search_ready_clients': live,
         'message': message,
         'health_item': health_item,
+        'finder': finder,
         'raw': data,
     }
 

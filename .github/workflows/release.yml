@@ -77,13 +77,13 @@ jobs:
       - name: Download WeChat Channels helper (wx_channel)
         shell: pwsh
         run: |
-          $ver = "v5.7.9"
+          $ver = "v5.7.23"
           $zip = "$env:TEMP\wx_channel_$ver.zip"
           $lic = "$env:TEMP\wx_channel_LICENSE"
           Invoke-WebRequest -Uri "https://github.com/nobiyou/wx_channel/releases/download/$ver/wx_channel_$ver.zip" -OutFile $zip
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/nobiyou/wx_channel/$ver/LICENSE" -OutFile $lic
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne "6ef7d9b08a4606b578d608c6b2f2678161ec322f740a671529ce67c68d2d9f86") {
+          if ($hash -ne "4b1b70a87b25b2934f36eca4814aa5a5b58f995cd21df5d490f8db381e88f13a") {
             throw "wx_channel $ver SHA256 mismatch: $hash"
           }
           echo "WX_CHANNEL_ZIP=$zip" >> $env:GITHUB_ENV
