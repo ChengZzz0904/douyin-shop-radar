@@ -59,9 +59,12 @@ class WeChatFinderTests(unittest.TestCase):
 
     def test_switch_refuses_while_wechat_runs(self):
         path = write_config(self.root, 'a', NATIVE)
-        for running in (True, None):
-            with self.assertRaises(wechat_finder.WeChatRunning):
-                wechat_finder.switch_to_web(self.root, wechat_running=running)
+        with self.assertRaises(wechat_finder.WeChatRunning):
+            wechat_finder.switch_to_web(self.root, wechat_running=True)
+        for detected in (True, None):
+            with mock.patch.object(wechat_finder, 'personal_wechat_running', return_value=detected), \
+                 self.assertRaises(wechat_finder.WeChatRunning):
+                wechat_finder.switch_to_web(self.root)
         self.assertEqual(path.read_text(encoding='utf-8'), NATIVE)
 
     def test_switch_skips_ambiguous_config(self):
