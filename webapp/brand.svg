@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- 抖店对标雷达：深色底 + 三圈雷达 + 珊瑚色扫描扇 + 一个亮点（黑马） -->
+  <defs>
+    <linearGradient id="drBg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1F2433"/>
+      <stop offset="100%" stop-color="#0B0D14"/>
+    </linearGradient>
+    <linearGradient id="drSweep" x1="32" y1="32" x2="52" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7D54" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#F43F5E" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#drBg)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="14.5" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1"/>
+  <circle cx="32" cy="34" r="20" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="2"/>
+  <circle cx="32" cy="34" r="13" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="2"/>
+  <circle cx="32" cy="34" r="6" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="2"/>
+  <path d="M32 34 L32 14 A20 20 0 0 1 50.7 26.9 Z" fill="url(#drSweep)"/>
+  <circle cx="32" cy="34" r="2.6" fill="#FFFFFF"/>
+  <circle cx="44.5" cy="21.5" r="3.4" fill="#FFE3D6"/>
+</svg>

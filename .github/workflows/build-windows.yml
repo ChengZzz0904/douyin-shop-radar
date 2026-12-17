@@ -1,0 +1,124 @@
+# 抖店对标雷达 · Windows 安装包（GitHub 免费 Windows 机器打包）
+# 源码就是本仓库：上游 konlu/VideoHot 提交 246c701（MIT）+ 抖店对标雷达的改动（显示名、图标、默认分类、视频号默认关、
+# 扫码登录抖音、关掉原版自动更新、界面去黑话）。改动清单见 抖店对标雷达-改了什么.md。
+# 只在点「Run workflow」时跑（推代码不会自动跑，不占免费分钟），不发 Release、不推任何东西；产物在运行页面底部 Artifacts 下载。
+name: 抖店对标雷达 Windows 安装包
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: 取本仓库源码
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 装打包依赖
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-desktop.txt
+
+      - name: 先跑改动的回归检查（默认分类、视频号默认关、扫码登录、关自动更新、页面不露黑话）
+        shell: pwsh
+        working-directory: webapp
+        run: python -m unittest -v test_douyin_radar
+
+      # 照上游：自己编 PyInstaller 引导程序，少被杀毒软件误报
+      - name: Rebuild PyInstaller bootloader from source
+        shell: pwsh
+        env:
+          PYINSTALLER_COMPILE_BOOTLOADER: "1"
+        run: |
+          $runw = { python -c "import os, PyInstaller; print(os.path.join(os.path.dirname(PyInstaller.__file__), 'bootloader', 'Windows-64bit-intel', 'runw.exe'))" }
+          $before = (Get-FileHash (& $runw).Trim()).Hash
+          $pyiVer = (python -c "import PyInstaller; print(PyInstaller.__version__)").Trim()
+          pip install --force-reinstall --no-deps --no-binary=pyinstaller "pyinstaller==$pyiVer"
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller source build failed" }
+          $after = (Get-FileHash (& $runw).Trim()).Hash
+          if ($after -eq $before) { throw "Bootloader was not rebuilt (runw.exe hash unchanged)" }
+
+      - name: Ensure FFmpeg is available for bundling
+        shell: pwsh
+        run: |
+          $zip = "$env:TEMP\ffmpeg-win64.zip"
+          $dest = "$env:TEMP\ffmpeg-win64"
+          $bin = $null
+          try {
+            Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $zip
+            Expand-Archive -Path $zip -DestinationPath $dest -Force
+            $bin = (Get-ChildItem $dest -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1).DirectoryName
+          } catch {
+            choco install ffmpeg -y --no-progress
+            $bin = (Get-ChildItem "C:\ProgramData\chocolatey\lib\ffmpeg*" -Recurse -Filter "ffmpeg.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
+          }
+          if (-not $bin) { throw "Failed to locate standalone ffmpeg.exe" }
+          echo "$bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Ensure Inno Setup is available for Setup.exe
+        shell: pwsh
+        run: |
+          $hasIscc = (Get-Command iscc -ErrorAction SilentlyContinue) -or (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -or (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          if (-not $hasIscc) { choco install innosetup -y --no-progress }
+
+      # 视频号助手照上游一起带上，但改动里默认关：要运营或代理在「连接与设置 → 视频号」勾选才会拉起
+      - name: Download WeChat Channels helper (wx_channel)
+        shell: pwsh
+        run: |
+          $ver = "v5.7.23"
+          $zip = "$env:TEMP\wx_channel_$ver.zip"
+          $lic = "$env:TEMP\wx_channel_LICENSE"
+          Invoke-WebRequest -Uri "https://github.com/nobiyou/wx_channel/releases/download/$ver/wx_channel_$ver.zip" -OutFile $zip
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/nobiyou/wx_channel/$ver/LICENSE" -OutFile $lic
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "4b1b70a87b25b2934f36eca4814aa5a5b58f995cd21df5d490f8db381e88f13a") { throw "wx_channel $ver SHA256 mismatch: $hash" }
+          echo "WX_CHANNEL_ZIP=$zip" >> $env:GITHUB_ENV
+          echo "WX_CHANNEL_LICENSE=$lic" >> $env:GITHUB_ENV
+
+      - name: Download offline ASR models (SenseVoice INT8 + Silero VAD)
+        shell: pwsh
+        run: |
+          $modelsDir = Join-Path $env:USERPROFILE ".coli\models"
+          New-Item -ItemType Directory -Path $modelsDir -Force | Out-Null
+          $tar = "$env:TEMP\sensevoice.tar.bz2"
+          $vad = Join-Path $modelsDir "silero_vad.onnx"
+          Invoke-WebRequest -Uri "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2" -OutFile $tar
+          python -c "import sys, tarfile; tarfile.open(sys.argv[1], 'r:bz2').extractall(sys.argv[2])" $tar $modelsDir
+          Invoke-WebRequest -Uri "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx" -OutFile $vad
+          $modelOnnx = Join-Path $modelsDir "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17\model.int8.onnx"
+          if ((Get-FileHash $modelOnnx -Algorithm SHA256).Hash.ToLower() -ne "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51") { throw "SenseVoice model SHA256 mismatch" }
+          if ((Get-FileHash $vad -Algorithm SHA256).Hash.ToLower() -ne "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6") { throw "Silero VAD SHA256 mismatch" }
+
+      - name: 打 Windows 客户端、绿色版 ZIP 和 Setup.exe（上游 build_exe.ps1）
+        shell: pwsh
+        run: |
+          $v = (python -c "import sys; sys.path.insert(0, 'webapp'); from app_meta import APP_VERSION; print(APP_VERSION)").Trim()
+          .\packaging\build_exe.ps1 -Python python -Version $v -IncludeModels -WxChannelZip "$env:WX_CHANNEL_ZIP" -WxChannelLicense "$env:WX_CHANNEL_LICENSE"
+
+      - name: 文件名换成「抖店对标雷达」并出校验值
+        shell: pwsh
+        run: |
+          Get-ChildItem release\* -File | Where-Object { $_.Name -like 'VideoHot-*' } | ForEach-Object { Rename-Item $_.FullName ($_.Name -replace '^VideoHot', '抖店对标雷达') }
+          $lines = Get-ChildItem release\* -File | Where-Object { $_.Name -ne 'windows.sha256' } | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          $lines | Set-Content -Path release\windows.sha256 -Encoding UTF8
+          Get-Content release\windows.sha256
+
+      - name: 上传安装包（在本次运行页面底部 Artifacts 下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: 抖店对标雷达-windows
+          path: release/*
+          retention-days: 14
