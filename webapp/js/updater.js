@@ -34,7 +34,7 @@ function fmtDate(iso) {
 }
 
 function modeLabel(mode) {
-  if (mode === 'macos') return 'macOS（手动更新）';
+  if (mode === 'macos') return 'macOS 桌面版（校验后在 Finder 定位）';
   if (mode === 'installer') return 'Windows 安装版（支持一键自动升级）';
   if (mode === 'portable') return 'Windows 绿色便携版（校验后自动定位压缩包）';
   return '源码开发运行模式';
@@ -137,8 +137,7 @@ function renderDialog() {
   if (mode === 'portable') {
     primaryLabel = '下载并校验便携包';
   } else if (mode === 'macos') {
-    primaryLabel = '查看上游发布说明';
-    primaryAction = 'open';
+    primaryLabel = '下载并校验 macOS 版';
   } else if (mode === 'source') {
     primaryLabel = '前往 GitHub 下载';
     primaryAction = 'open';
@@ -147,7 +146,7 @@ function renderDialog() {
   else if (st.state === 'verifying') primaryLabel = '正在校验 SHA256…';
   else if (st.state === 'installing') primaryLabel = '正在启动安装程序…';
   else if (st.state === 'ready') {
-    primaryLabel = mode === 'portable' ? '在文件夹中定位' : '立即安装并重启';
+    primaryLabel = (mode === 'portable' || mode === 'macos') ? '在文件夹中定位' : '立即安装并重启';
     primaryAction = 'install';
   } else if (st.state === 'error') {
     primaryLabel = '重试更新';
@@ -169,7 +168,7 @@ function renderDialog() {
           ${sizeLabel ? `<span class="update-meta-chip">${escapeHtml(sizeLabel)}</span>` : ''}
           ${pubDate ? `<span class="update-meta-chip">${escapeHtml(pubDate)}</span>` : ''}
         </div>
-        <p class="update-hero-sub">${escapeHtml(mode === 'installer' ? '将在后台下载安装包、自动核对 SHA256SUMS.txt，完成后自动覆盖升级并保留全部本机数据。' : mode === 'portable' ? '将下载并校验最新便携版压缩包，完成后在文件管理器中定位。' : '检测到 GitHub Releases 已发布新版本。')}</p>
+        <p class="update-hero-sub">${escapeHtml(mode === 'installer' ? '将在后台下载安装包、自动核对 SHA256SUMS.txt，完成后自动覆盖升级并保留全部本机数据。' : mode === 'macos' ? '将下载并校验适配本机芯片的 macOS 更新包，完成后在 Finder 中定位，退出 VideoHot（⌘Q）后替换原应用即可。' : mode === 'portable' ? '将下载并校验最新便携版压缩包，完成后在文件管理器中定位。' : '检测到 GitHub Releases 已发布新版本。')}</p>
       </div>
     </div>
 
@@ -280,7 +279,7 @@ export async function checkForUpdates({ force = false, silent = true, openIfAvai
     renderSettingsUpdaterCard();
 
     if (info.has_update) {
-      const shouldPopup = openIfAvailable || (!silent && !info.skipped) || (info.install_mode !== 'macos' && !hasAutoPrompted && !info.skipped);
+      const shouldPopup = openIfAvailable || (!silent && !info.skipped) || (!hasAutoPrompted && !info.skipped);
       if (shouldPopup) {
         hasAutoPrompted = true;
         openUpdateDialog();
@@ -309,7 +308,7 @@ function renderSettingsUpdaterCard() {
     : (info ? `当前 v${current} 已是最新版本` : `当前版本 v${current}`);
 
   card.innerHTML = `
-    <h2>${mode === 'macos' ? '软件版本与上游更新' : '软件版本与自动更新'}</h2>
+    <h2>软件版本与自动更新</h2>
     <div class="updater-settings-row">
       <div class="updater-settings-copy">
         <div class="updater-settings-title">
@@ -320,10 +319,10 @@ function renderSettingsUpdaterCard() {
       </div>
       <div class="updater-settings-actions">
         <button type="button" id="settingsCheckUpdateBtn">检查更新</button>
-        ${hasUpdate ? `<button type="button" class="primary" id="settingsOpenUpdateBtn">${mode === 'macos' ? '查看更新' : '立即更新'}</button>` : ''}
+        ${hasUpdate ? `<button type="button" class="primary" id="settingsOpenUpdateBtn">立即更新</button>` : ''}
       </div>
     </div>
-    <small>${mode === 'macos' ? '这里显示上游项目的版本信息。Mac 版需手动替换 VideoHot.app，或用适配后的源码重新构建。' : '更新包将从 GitHub Releases 下载，并在安装前自动核对 <code>SHA256SUMS.txt</code>；升级过程不会覆盖你的对标账号、分类或口播数据。'}</small>
+    <small>更新包将从 GitHub Releases 下载，并在安装前自动核对 <code>SHA256SUMS.txt</code>；升级过程不会覆盖你的对标账号、分类或口播数据。</small>
   `;
 
   card.querySelector('#settingsCheckUpdateBtn')?.addEventListener('click', async ev => {

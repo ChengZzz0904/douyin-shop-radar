@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -147,23 +148,32 @@ def parse_sha256sums(text: str) -> dict[str, str]:
 
 
 def _pick_release_assets(release: dict, mode: str) -> tuple[dict | None, dict | None]:
-    if mode == 'macos':
-        return None, None
     assets = release.get("assets") or []
     checksum_asset = None
     setup_asset = None
     portable_asset = None
+    mac_zip = None
+    mac_dmg = None
+    arch = platform.machine().lower()
+    mac_zip_suffix = f"-macos-{arch}.zip" if mode == "macos" else ""
+    mac_dmg_suffix = f"-macos-{arch}.dmg" if mode == "macos" else ""
 
     for item in assets:
         name = str(item.get("name") or "")
         low = name.lower()
         if low in ("sha256sums.txt", "sha256sums"):
             checksum_asset = item
+        elif mac_zip_suffix and low.endswith(mac_zip_suffix):
+            mac_zip = item
+        elif mac_dmg_suffix and low.endswith(mac_dmg_suffix):
+            mac_dmg = item
         elif low.endswith("-setup.exe") or (low.endswith(".exe") and "setup" in low):
             setup_asset = item
         elif low.endswith(".zip") and "portable" in low:
             portable_asset = item
 
+    if mode == "macos":
+        return (mac_zip or mac_dmg), checksum_asset
     target = portable_asset if mode == "portable" else (setup_asset or portable_asset)
     return target, checksum_asset
 
@@ -183,7 +193,7 @@ def _build_check_payload(release: dict, *, cached: bool, checked_at: float, skip
     latest = tag.lstrip("vV")
     mode = install_mode()
     target, checksum_asset = _pick_release_assets(release, mode)
-    has_update = is_newer_version(latest, current)
+    has_update = is_newer_version(latest, current) and (mode != "macos" or target is not None)
 
     return {
         "ok": True,
@@ -342,6 +352,10 @@ def _launch_installer_and_quit(installer_path: Path) -> None:
         raise FileNotFoundError(f"找不到已下载的安装包：{installer_path}")
 
     mode = install_mode()
+    if mode == "macos":
+        subprocess.Popen(["/usr/bin/open", "-R", str(installer_path)])
+        _set_state(state="ready", stage="macOS 更新包已校验完成，已在 Finder 中定位")
+        return
     if mode == "portable":
         if sys.platform.startswith("win"):
             subprocess.Popen(["explorer.exe", f"/select,{installer_path}"])
@@ -399,7 +413,7 @@ def _download_worker(info: dict, auto_install: bool) -> None:
     mode = install_mode()
 
     if not asset_name or not asset_url:
-        _set_state(state="error", stage="更新失败", error="当前发布页未找到可下载的 Windows 更新包")
+        _set_state(state="error", stage="更新失败", error="当前发布页未找到适用于本机的更新包")
         return
     if not is_allowed_github_url(asset_url):
         _set_state(state="error", stage="安全拦截", error="下载地址不在受信任的 GitHub 域名白名单中")
@@ -518,8 +532,6 @@ def _download_worker(info: dict, auto_install: bool) -> None:
 
 
 def start_download(*, auto_install: bool = True) -> dict:
-    if install_mode() == 'macos':
-        return {'ok': False, 'error': 'Mac 版请手动替换 VideoHot.app，或用适配后的源码重新构建'}
     with _LOCK:
         if _STATE["state"] in ("downloading", "verifying", "installing"):
             return get_status()
@@ -530,7 +542,7 @@ def start_download(*, auto_install: bool = True) -> dict:
     if not info.get("has_update"):
         return {"ok": False, "error": f"当前已是最新版本 v{app_meta.APP_VERSION}"}
     if not info.get("asset_url"):
-        return {"ok": False, "error": "最新 Release 尚未附带 Windows 安装包，请稍后再试"}
+        return {"ok": False, "error": "最新 Release 尚未附带适用于本机的更新包"}
 
     mode = install_mode()
     if mode == "source":

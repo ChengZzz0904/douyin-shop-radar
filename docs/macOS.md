@@ -1,46 +1,67 @@
-# VideoHot · macOS 使用说明
+# VideoHot · macOS 使用与构建说明
 
-macOS 适配基于上游 v1.0.12（commit [`5c9497b`](https://github.com/konlu/VideoHot/commit/5c9497b04f720100b09ac3cb2cc15c6c7e2f14ac)）。两个安装包均面向 **macOS 14 及以上**。在苹果菜单中选择“关于本机”，检查系统版本和芯片。
+VideoHot macOS 原生客户端支持 **macOS 14 及以上**（Apple 芯片 `arm64` 与 Intel `x86_64`），完整内置 FFmpeg / FFprobe、离线语音转写模型（SenseVoice INT8 + Silero VAD）以及 **纯 Python 微信视频号连接助手**，开箱即用。
 
-| 关于本机 | 选择的安装包 |
+| 关于本机 | 对应安装包 |
 |---|---|
-| 芯片为 Apple M 系列 | `VideoHot-macOS-arm64.dmg` |
-| 处理器为 Intel | `VideoHot-macOS-x86_64.dmg` |
+| 芯片为 Apple M 系列（M1/M2/M3/M4） | `VideoHot-v<version>-macos-arm64.dmg`（或 `.zip`） |
+| 处理器为 Intel | `VideoHot-v<version>-macos-x86_64.dmg`（或 `.zip`） |
 
-最低系统版本设为 macOS 14.0。2026 年 12 月 16 日，在 macOS 26.2 的 Apple M4 Mac mini 上实际启动并验证了 arm64 版窗口、FFmpeg、MCP 与离线中文语音识别；x86_64 版完成了打包和架构检查，尚未在实体 Intel Mac 上验证。macOS 14 和 15 尚未实机测试，macOS 13 及更早版本暂不在适配范围内。
+---
 
-## 安装和启动
+## 1. 安装与首次启动
 
-1. 打开对应的 `.dmg` 文件，把 `VideoHot.app` 拖到 `Applications`，推出磁盘映像。
-2. 从“应用程序”打开 VideoHot。此构建使用本地临时签名，未做 Apple 开发者签名和公证。如果 macOS 提示无法验证开发者，请先核对来源与文件校验值。确认可信后，在“系统设置 → 隐私与安全性”里为这个应用选择“仍要打开”。
-3. 打开“连接与设置”查看环境检查。FFmpeg、FFprobe、Node.js、SenseVoice 和 Silero VAD 已内置。语音识别可离线运行。下载网络视频、同步账号和调用云端模型需要网络。
+1. 从 [GitHub Releases](https://github.com/konlu/VideoHot/releases/latest) 下载对应芯片的 `.dmg`，打开后将 `VideoHot.app` 拖入 `Applications`（应用程序）。
+2. 从「应用程序」启动 `VideoHot`。因为开源版本使用本地临时签名、未做 Apple 商业公证，首次打开如提示「无法验证开发者」或「已损坏」，先核对 `SHA256SUMS.txt`，然后在「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端执行：
+   ```sh
+   xattr -cr /Applications/VideoHot.app
+   ```
+3. **窗口生命周期**：
+   - 点击左上角红叉或 `⌘W` 会隐藏窗口到程序坞（Dock），后台转写、雷达巡检和视频号助手继续运行；
+   - 点击 Dock 图标或选择顶部菜单「VideoHot → 显示主窗口」可恢复窗口；
+   - 按 `⌘Q` 完全退出应用，并自动停止视频号助手、还原系统代理设置。
 
-点击红色关闭按钮或按 ⌘W 可隐藏窗口，转写和雷达任务继续运行。点击程序坞图标或选择“VideoHot → 显示主窗口”可恢复。按 ⌘Q 退出应用并停止后台服务。请在正在处理的任务结束后再退出。
+---
 
-## 数据和可选服务
+## 2. 连接微信视频号（3 步，开箱即用）
 
-- 从“VideoHot → 打开数据目录”进入 `~/Library/Application Support/VideoHot/`。数据库、配置和默认媒体库都保存在应用包外。迁移前请退出应用，使用加密备份保护其中的登录信息与密钥。自定义媒体库和知识库需单独备份。
-- 本地工作台只监听 `127.0.0.1`，默认端口为 `7800`，已被占用时自动另选。通过应用菜单可在默认浏览器中打开同一工作台。
-- 抖音主页同步需本机安装 Chrome 或 Edge 并在应用中完成账号配置。视频号同步需另行运行兼容的本地 `wx_channel` 服务，Mac 版未内置该助手。
-- AI 校对和带货分析需配置模型服务。使用这些功能会把相关文本发送到所选服务。安装版的本地语音识别使用 SenseVoice，未打包可选的 FunASR。
-- 如需 MCP，将应用放到最终位置后，在“连接与设置 → 本地 MCP Server”复制配置。默认程序路径为 `/Applications/VideoHot.app/Contents/MacOS/VideoHot`，参数为 `--mcp`。
-- 版本检查显示上游发布信息。升级 Mac 版时退出应用，再替换 `VideoHot.app`，或使用含 macOS 适配的源码重新构建。
+1. 打开 VideoHot，进入左侧 **「连接与设置 → 视频号」**；
+2. 首次使用点击 **「1. 安装并信任根证书」**（会弹出 macOS 原生钥匙串 / 触控 ID 授权框）；
+3. 点击 **「2. 启动视频号助手」**，然后在 Mac 版微信中点开（或关闭后重新点开）「视频号」窗口，数秒内即自动连接。
 
-## 从源码构建
+### macOS 与 Windows 视频号助手的监听机制说明
 
-准备 Python 3.12、带开发头文件的 Node.js 22 或 24、npm 和 Xcode 命令行工具。脚本按 Python 进程的架构打包。构建 Apple 芯片版用 arm64 的 Python，构建 Intel 版用 x86_64 的 Python。可在 Intel Mac 上构建 Intel 版，也可在安装了 Rosetta 的 Apple 芯片 Mac 上使用独立的 x86_64 Python 环境。请为两种架构分别创建虚拟环境。
+| 维度 | Windows 版 | macOS 版 |
+|---|---|---|
+| **底层助手** | 内置 `wx_channel.exe`（Go + SunnyNet） | `wx_channel` 官方无 macOS 二进制，本项目在 `webapp/wx_helper_macos.py` 中用纯 Python 内置兼容协议的本地助手（定向 HTTPS MITM、RFC 6455 分片 WebSocket Hub、ISAAC64 视频解密） |
+| **安全与白名单** | 仅监听本机回环地址 | 仅监听 `127.0.0.1`，**仅拦截 `channels.weixin.qq.com` 与 `res.wx.qq.com`**，其余所有 HTTPS 流量透明 TCP 透传不解密 |
+| **代理接管与防断网** | 随助手托管本地代理 | 仅操作当前活跃网卡：<br>• 未开第三方代理时自动使用 **PAC 定向分流**（`http://127.0.0.1:2025/proxy.pac`），99.9% 流量直连；<br>• 检测到 Clash / Shadowrocket / V2Ray 等代理时，自动**级联转发回原代理**；若原代理关闭自动回退直连不断网；<br>• 退出（`⌘Q`）或停止助手自动还原原代理；意外崩溃重启时也会自动检测并修复残留代理；设置页同时提供「仅本地监听（不改系统代理）」高级模式供手动配置 Clash 规则 |
+| **证书安装** | 首次通过 UAC 安装 | 调用 `security add-trusted-cert` 弹出原生钥匙串 / 触控 ID 确认框写入登录钥匙串（非交互会话自动在终端给出 `sudo` 命令兜底） |
 
-在解压后的源码目录执行以下命令。
+---
+
+## 3. 数据目录、MCP 与软件更新
+
+- **本地数据目录**：通过顶部菜单「VideoHot → 打开数据目录」进入 `~/Library/Application Support/VideoHot/`（应用包 `.app` 保持只读，升级不丢数据；也支持用环境变量 `VCA_DATA_DIR` 指定独立目录）。
+- **抖音主页同步**：需本机安装 Chrome 或 Edge，并在「连接与设置」中粘贴抖音网页版 Cookie。
+- **内置 MCP Server**：安装到 `/Applications/VideoHot.app` 后，在「连接与设置 → 本地 MCP Server」一键复制配置（可执行文件为 `/Applications/VideoHot.app/Contents/MacOS/VideoHot`，参数 `--mcp`）。
+- **版本更新**：检测到适配本机芯片（`arm64` / `x86_64`）的新版本后，可在软件内下载并自动核对 `SHA256SUMS.txt`，校验通过后在 Finder 中定位，按 `⌘Q` 退出旧版后替换 `VideoHot.app` 即可。
+
+---
+
+## 4. 从源码构建（Apple Silicon & Intel）
+
+前置依赖：Python 3.11 / 3.12、带开发头文件的 Node.js 22+、npm 与 Xcode 命令行工具。脚本按当前 Python 进程架构打包（构建 `arm64` 用 arm64 Python，构建 `x86_64` 用 x86_64 Python）。
 
 ```sh
-python3.12 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install --upgrade pip
 python -m pip install -r requirements-desktop.txt
 bash packaging/build_macos.sh
 ```
 
-用 `python -c 'import platform; print(platform.machine())'` 查看当前目标架构。脚本校验 FFmpeg、FFprobe 和语音模型，并在 `build/macos/` 分架构安装转写依赖。Intel 构建使用 sherpa-onnx 1.12.33，从对应源码重新编译 Node 扩展，要求 SDK 支持 x86_64。构建脚本默认使用当前 Xcode 命令行工具选中的 SDK；若需选择其他已安装 SDK，可在构建前设置 `SDKROOT`。
+构建脚本会自动校验 FFmpeg / FFprobe 与语音模型的 SHA256、复用 Playwright 随附 Node（避免重复打包体积）、在 Intel 架构下按 `macOS 14.0` 从源码重编 `sherpa-onnx` Node 扩展、运行 `packaging/check_macos.py` 检查全部 Mach-O 架构与 `@rpath`、校验签名并实跑 7 段中文离线转写冒烟测试，最终在 `release/` 生成：
 
-产物为 `dist/<架构>/VideoHot.app` 和 `dist/VideoHot-macOS-<架构>.dmg`。重复构建会覆盖同架构的产物。生成磁盘映像前，脚本检查原生组件、应用签名、下载器启动，并用模型自带的中文样音测试长音频离线转写。
-
-开发时可用 `python desktop_app.py` 启动原生窗口，源码模式另需本机 FFmpeg 与 `tools/local-asr` 依赖。源码模式默认将数据放在 `webapp/`，建议用 `VCA_DATA_DIR` 指定独立的测试目录。
+- `release/VideoHot-v<version>-macos-<arch>.dmg`
+- `release/VideoHot-v<version>-macos-<arch>.zip`

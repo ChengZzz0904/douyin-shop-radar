@@ -659,6 +659,11 @@ def main() -> int:
             radar_scheduler._STOP_EVENT.set()
         except Exception:
             pass
+        try:
+            import accounts as _accounts
+            _accounts.stop_wx_helper()
+        except Exception:
+            pass
         win = state["window"]
         if win is not None:
             try:
@@ -698,8 +703,16 @@ def main() -> int:
     except Exception:
         pass
 
+    # On macOS, self-heal any stale system proxy left behind by an abrupt crash before warming up.
+    if sys.platform == "darwin":
+        try:
+            import wx_helper_macos
+            wx_helper_macos.restore_stale_proxy_if_needed()
+        except Exception:
+            pass
+
     # Warm up WeChat Channels helper in background only if desktop WeChat is already open
-    # so users don't get hit with an unnecessary UAC prompt on launch when WeChat isn't running.
+    # (on macOS, only auto-starts if the Root CA certificate is already trusted).
     try:
         import accounts as _accounts
         _accounts.trigger_wx_helper_async(force=False, only_if_wechat_running=True)

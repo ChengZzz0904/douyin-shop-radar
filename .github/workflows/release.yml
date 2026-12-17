@@ -1,4 +1,4 @@
-name: Build & Publish Windows Release
+name: Build & Publish Release (Windows & macOS)
 
 on:
   push:
@@ -7,16 +7,27 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (e.g. 1.0.0)"
+        description: "Release version without leading v (e.g. 1.1.0)"
         required: false
         default: ""
+      platform:
+        description: "Target platform to build"
+        type: choice
+        default: "all"
+        options:
+          - all
+          - windows
+          - macos
 
 permissions:
   contents: write
 
 jobs:
   build-windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -147,28 +158,100 @@ jobs:
         run: |
           .\packaging\build_exe.ps1 -Python python -Version "${{ steps.ver.outputs.version }}" -IncludeModels -WxChannelZip "$env:WX_CHANNEL_ZIP" -WxChannelLicense "$env:WX_CHANNEL_LICENSE"
 
-      - name: Generate SHA256 checksums
+      - name: Generate Windows SHA256 checksums
         shell: pwsh
         run: |
-          $lines = Get-ChildItem release\* -File | ForEach-Object {
+          $lines = Get-ChildItem release\* -File | Where-Object { $_.Name -ne 'windows.sha256' } | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$h  $($_.Name)"
           }
-          $lines | Set-Content -Path release\SHA256SUMS.txt -Encoding UTF8
-          Get-Content release\SHA256SUMS.txt
+          $lines | Set-Content -Path release\windows.sha256 -Encoding UTF8
+          Get-Content release\windows.sha256
 
-      - name: Upload build artifacts
+      - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: videohot-win64-v${{ steps.ver.outputs.version }}
+          name: release-windows
           path: release/*
 
-      - name: Publish GitHub Release (on tag push)
-        if: startsWith(github.ref, 'refs/tags/v')
+  build-macos:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    name: Build macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            v="${{ inputs.version }}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            v="${GITHUB_REF_NAME#v}"
+          else
+            v="$(python -c 'import sys; sys.path.insert(0, "webapp"); from app_meta import APP_VERSION; print(APP_VERSION)')"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Install macOS desktop & packaging dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-desktop.txt
+
+      - name: Build, verify Mach-O/codesign/ASR, and package DMG + ZIP
+        env:
+          VIDEOHOT_VERSION: ${{ steps.ver.outputs.version }}
+        run: bash packaging/build_macos.sh
+
+      - name: Generate macOS SHA256 checksums
+        run: |
+          (cd release && shasum -a 256 VideoHot-v*-macos-${{ matrix.arch }}.dmg VideoHot-v*-macos-${{ matrix.arch }}.zip > macos-${{ matrix.arch }}.sha256)
+          cat release/macos-${{ matrix.arch }}.sha256
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: release/*
+
+  publish-release:
+    needs: [build-windows, build-macos]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          merge-multiple: true
+
+      - name: Merge unified SHA256SUMS.txt
+        run: |
+          mkdir -p publish
+          find all-artifacts -maxdepth 1 -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.dmg' \) -exec mv {} publish/ \;
+          cat all-artifacts/*.sha256 | sort -k2 > publish/SHA256SUMS.txt
+          ls -lh publish/
+          cat publish/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
-            release/VideoHot-v*-Setup.exe
-            release/VideoHot-v*-Portable-win64.zip
-            release/SHA256SUMS.txt
+            publish/*

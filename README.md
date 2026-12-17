@@ -26,7 +26,7 @@
 
 ## macOS 版
 
-macOS 14 及以上可从源码构建 Apple 芯片（arm64）或 Intel（x86_64）版本。安装、兼容性说明和构建步骤见 [macOS 使用与构建说明](docs/macOS.md)。
+支持 macOS 14 及以上（Apple 芯片 `arm64` 与 Intel `x86_64`），可直接从 [GitHub Releases](https://github.com/konlu/VideoHot/releases/latest) 下载 `.dmg` 安装包，或参考 [macOS 使用与构建说明](docs/macOS.md) 从源码构建。内置 FFmpeg、离线中文语音转写模型与 **纯 Python 微信视频号连接助手**（支持 PAC 定向分流与 Clash 代理级联）。
 
 ## 界面预览
 
@@ -88,7 +88,7 @@ macOS 14 及以上可从源码构建 Apple 芯片（arm64）或 Intel（x86_64�
 | 桌面端 / Node / FFmpeg / 本地 ASR 框架 | **已内置于安装包** | 打开即用，无需手工安装 |
 | 离线语音模型（SenseVoice + VAD，约 230 MB） | **已内置于安装包** | 安装即完整离线可用，首条视频无需联网下载模型 |
 | 抖音主页同步 | 软件内填写你的抖音 Cookie | 仅保存在本机 SQLite，不回显、不上传 |
-| 微信视频号同步 | Windows 安装包内置 [wx_channel](https://github.com/nobiyou/wx_channel)；macOS 需兼容的视频号本地服务 | Windows 首次使用需允许管理员权限；macOS 请配置本地服务地址 |
+| 微信视频号同步 | Windows 内置 [wx_channel](https://github.com/nobiyou/wx_channel)；macOS 内置纯 Python 视频号连接助手 | Windows 首次允许一次管理员权限（微信 4.2+ 支持一键修复）；macOS 在设置页点击「安装并信任根证书 → 启动视频号助手」即可连接，支持 PAC 分流与 Clash 级联不断网 |
 | AI 带货识别 & 同音错字校对 | 软件内填写任意 OpenAI 兼容 API Key | 不配 Key 也可正常使用全部本地转写与雷达功能 |
 
 ### 被杀毒软件误报 / 拦截怎么办
@@ -196,8 +196,9 @@ git push origin v1.0.0
 ```text
 VideoHot/
 ├── desktop_app.py              # Windows 与 macOS 共用的桌面入口
-├── macos_app.py                # Cocoa 窗口与应用菜单
-├── packaging/build_macos.sh    # macOS arm64 / x86_64 构建脚本
+├── macos_app.py                # macOS Cocoa 窗口、Dock 恢复与原生菜单
+├── packaging/build_macos.sh    # macOS arm64 / x86_64 打包、Mach-O 校验与 ASR 冒烟脚本
+├── webapp/wx_helper_macos.py   # macOS 内置微信视频号连接助手（定向 MITM / PAC / Clash 级联 / ISAAC64）
 ├── main.py                     # 单条链接采集 CLI 入口
 ├── vca_batch.py                # 批量提取处理核心
 ├── mcp_server.py               # 本地 MCP Server（供 AI Agent 调用）

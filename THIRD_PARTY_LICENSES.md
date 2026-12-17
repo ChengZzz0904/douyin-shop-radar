@@ -15,8 +15,10 @@ VideoHot integrates or invokes the following open-source projects. All rights be
 | FFmpeg | Audio extraction (16kHz mono WAV) | LGPL / GPL | https://ffmpeg.org/ |
 | Node.js | Runtime for local offline ASR worker | MIT | https://nodejs.org/ |
 | @marswave/coli & sherpa-onnx-node | Offline SenseVoice + Silero VAD speech recognition | Apache-2.0 / MIT | https://github.com/k2-fsa/sherpa-onnx |
-| wx_channel v5.7.23 (Windows distribution only) | Local WeChat Channels helper | MIT | https://github.com/nobiyou/wx_channel |
-| MinHook (embedded in wx_channel) | API hooking library used by wx_channel | BSD-2-Clause | https://github.com/TsudaKageyu/minhook |
+| cryptography | Local Root CA & leaf TLS certificate generation (macOS built-in Channels helper) | Apache-2.0 / BSD-3-Clause | https://github.com/pyca/cryptography |
+| wx_channel v5.7.23 (Windows binary) & v5.7.9 bridge assets (macOS `webapp/wx_helper_assets/`) | Local WeChat Channels helper & browser bridge scripts | MIT | https://github.com/nobiyou/wx_channel |
+| FileSaver.js & mitt (bundled in `webapp/wx_helper_assets/`) | Browser helper utilities used by macOS WeChat Channels bridge scripts | MIT | https://github.com/eligrey/FileSaver.js / https://github.com/developit/mitt |
+| MinHook (embedded in Windows `wx_channel.exe`) | API hooking library used by wx_channel | BSD-2-Clause | https://github.com/TsudaKageyu/minhook |
 
 The macOS build uses darwin-arm64 and darwin-x64 FFmpeg binaries, the Node runtime distributed with Playwright, and the SenseVoice INT8 and Silero VAD models. The Intel build compiles the sherpa-onnx Node addon from source. See bundled notices in `Contents/Resources/runtime` and `Contents/Resources/playwright/driver`, [FFmpeg sources](https://ffmpeg.org/releases/), [SenseVoice model terms](https://github.com/modelscope/FunASR#license), and [Silero VAD](https://github.com/snakers4/silero-vad).
 

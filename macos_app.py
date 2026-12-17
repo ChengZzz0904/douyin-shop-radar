@@ -19,6 +19,7 @@ def local_server(app, port):
 
 
 def lock_instance(data_dir, focus):
+    data_dir.mkdir(parents=True, exist_ok=True)
     path = data_dir / 'desktop.lock'
     handle = path.open('a+', encoding='ascii')
     try:
@@ -27,13 +28,24 @@ def lock_instance(data_dir, focus):
         handle.close()
         # The first launch may still be starting its HTTP server and window.
         for _ in range(100):
-            port = path.read_text(encoding='ascii').strip()
+            try:
+                port = path.read_text(encoding='ascii').strip()
+            except OSError:
+                port = ''
             if port.isdigit() and focus(int(port)):
                 return None
             time.sleep(0.1)
         raise RuntimeError('VideoHot 已在运行，但主窗口未响应')
     handle.truncate(0)
     return handle
+
+
+def _stop_wx_helper_action():
+    try:
+        import accounts as _accounts
+        _accounts.stop_wx_helper()
+    except Exception:
+        pass
 
 
 def run(state, url, port, instance, show_window, shutdown):
@@ -48,7 +60,7 @@ def run(state, url, port, instance, show_window, shutdown):
             return True
 
         def applicationShouldTerminate_(self, app):
-            # Let webview.start() return so the server and workers get a clean shutdown.
+            # Let webview.start() return so the server, workers, and Channels proxy shut down cleanly.
             AppHelper.callAfter(shutdown)
             return AppKit.NSTerminateCancel
 
@@ -69,14 +81,23 @@ def run(state, url, port, instance, show_window, shutdown):
 
     def configure_window():
         AppKit.NSApp.setDelegate_(delegate)
-        win.native.setFrameAutosaveName_('VideoHotMainWindow')
+        try:
+            win.native.setFrameAutosaveName_('VideoHotMainWindow')
+        except Exception:
+            pass
         view_menu = AppKit.NSMenu.alloc().initWithTitle_('窗口')
         menu_item = AppKit.NSApp.mainMenu().addItemWithTitle_action_keyEquivalent_('窗口', None, '')
         menu_item.setSubmenu_(view_menu)
         view_menu.addItemWithTitle_action_keyEquivalent_('最小化', 'performMiniaturize:', 'm')
         view_menu.addItemWithTitle_action_keyEquivalent_('关闭窗口', 'performClose:', 'w')
-        instance.write(str(port))
-        instance.flush()
+        if instance is not None:
+            try:
+                instance.seek(0)
+                instance.truncate(0)
+                instance.write(str(port))
+                instance.flush()
+            except OSError:
+                pass
 
     def hide_on_close():
         if not state['quitting']:
@@ -91,6 +112,7 @@ def run(state, url, port, instance, show_window, shutdown):
         MenuAction('显示主窗口', show_window),
         MenuAction('在浏览器中打开', lambda: webbrowser.open(url)),
         MenuAction('打开数据目录', lambda: subprocess.Popen(['/usr/bin/open', str(data)])),
+        MenuAction('停止视频号助手并恢复代理', _stop_wx_helper_action),
     ])]
     labels = {
         'about': '关于', 'services': '服务', 'view': '显示', 'edit': '编辑',

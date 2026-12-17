@@ -6,6 +6,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+WEBAPP = Path(__file__).resolve().parent
+ROOT = WEBAPP.parent
+for _p in (str(WEBAPP), str(ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
 import app_paths
 import env_setup
 import updater
@@ -43,28 +49,32 @@ class MacAppTests(unittest.TestCase):
         app_paths.inject_bundled_path()
         self.assertEqual(os.environ['PATH'], path)
 
-    def test_no_windows_download_or_installer(self):
+    def test_macos_updater_ignores_windows_assets_and_matches_arch(self):
         self.assertEqual(updater.install_mode(), 'macos')
-        release = {'assets': [{'name': 'VideoHot-Setup.exe'}, {'name': 'VideoHot-Portable-win64.zip'}]}
+        release = {'assets': [{'name': 'VideoHot-v2.0.0-Setup.exe'}, {'name': 'VideoHot-v2.0.0-Portable-win64.zip'}]}
         self.assertEqual(updater._pick_release_assets(release, 'macos'), (None, None))
-        with patch.object(updater, 'check_for_updates') as check:
-            self.assertFalse(updater.start_download()['ok'])
-            check.assert_not_called()
+        with patch.object(updater.platform, 'machine', return_value='arm64'):
+            release['assets'].append({'name': 'VideoHot-v2.0.0-macos-x86_64.zip'})
+            self.assertEqual(updater._pick_release_assets(release, 'macos'), (None, None))
+            arm_zip = {'name': 'VideoHot-v2.0.0-macos-arm64.zip'}
+            release['assets'].append(arm_zip)
+            self.assertEqual(updater._pick_release_assets(release, 'macos'), (arm_zip, None))
 
     def test_setup_does_not_modify_application(self):
         with (
             patch.object(env_setup, '_run_cmd') as run,
             patch('asr_worker.is_available', return_value=False),
-            patch('importlib.util.find_spec', return_value=object()),
+            patch.object(env_setup, 'find_spec', return_value=object()),
         ):
             self.assertFalse(env_setup.setup_asr()['ok'])
             self.assertTrue(env_setup.setup_douyin()['ok'])
             run.assert_not_called()
 
-    def test_external_channels_help(self):
-        with patch.object(channels, '_is_local_port_open', return_value=False):
+    def test_builtin_channels_help(self):
+        with patch.object(channels, '_is_local_port_open', return_value=False), \
+             patch('wx_helper_macos.is_cert_trusted_macos', return_value=False):
             status = channels.probe_channels_status({})
-        self.assertIn('wx_channel', status['message'])
+        self.assertIn('根证书', status['message'])
         self.assertNotIn('Windows', status['health_item']['hint'])
 
     @unittest.skipUnless(sys.platform == 'darwin', 'Cocoa desktop only')
@@ -86,3 +96,7 @@ class MacAppTests(unittest.TestCase):
             focus.assert_called_once_with(7807)
         with macos_app.lock_instance(self.root, focus) as handle:
             self.assertEqual(handle.read(), '')
+
+
+if __name__ == '__main__':
+    unittest.main()

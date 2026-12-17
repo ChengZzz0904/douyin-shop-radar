@@ -64,11 +64,13 @@ if MAC:
     runtime = stage / "runtime"
     ICON = stage / "VideoHot.icns"
     datas += [
+        (str(WEBAPP / "wx_helper_assets"), "webapp/wx_helper_assets"),
         (str(runtime / "models"), "runtime/models"),
         (str(runtime / "ffmpeg/LICENSE"), "runtime/ffmpeg"),
         (str(ROOT / "LICENSE"), "."),
         (str(ROOT / "THIRD_PARTY_LICENSES.md"), "."),
     ]
+    module_packages += ["cryptography"]
     binaries += [(str(runtime / "ffmpeg" / tool), "runtime/ffmpeg") for tool in ("ffmpeg", "ffprobe")]
     binaries.append((str(Path(playwright.__file__).parent / "driver/node"), "playwright/driver"))
     for path in (runtime / "local-asr").rglob("*"):
@@ -97,7 +99,10 @@ hiddenimports = [
     "bottle", "proxy_tools", "pysrt",
 ]
 if MAC:
-    hiddenimports += ["webview.platforms.cocoa", "AppKit", "WebKit", "PyObjCTools.AppHelper"]
+    hiddenimports += [
+        "macos_app", "wx_helper_macos",
+        "webview.platforms.cocoa", "AppKit", "WebKit", "PyObjCTools.AppHelper",
+    ]
 else:
     hiddenimports += [
         "wechat_finder", "win_process", "wx_launch", "pystray._win32",
@@ -140,12 +145,14 @@ coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, upx_exclude=[],
 if MAC:
     app = BUNDLE(
         coll, name="VideoHot.app", icon=str(ICON),
-        bundle_identifier="io.github.konlu.videohot.macos", version=APP_VERSION,
+        bundle_identifier="io.github.konlu.videohot.macos", version=VERSION,
         info_plist={
+            "CFBundleDisplayName": APP_DISPLAY_NAME,
             "NSHighResolutionCapable": True,
-            "LSMinimumSystemVersion": os.environ["MACOSX_DEPLOYMENT_TARGET"],
+            "LSMinimumSystemVersion": os.environ.get("MACOSX_DEPLOYMENT_TARGET", "14.0"),
             "CFBundleDevelopmentRegion": "zh_CN",
-            "CFBundleShortVersionString": APP_VERSION,
+            "CFBundleShortVersionString": VERSION,
+            "CFBundleVersion": VERSION,
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
         },
     )

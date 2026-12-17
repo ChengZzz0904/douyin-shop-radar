@@ -37,7 +37,7 @@
 
 ## macOS (Apple silicon and Intel)
 
-The macOS build targets macOS 14 or later and supports Apple silicon (arm64) and Intel (x86_64). Build and compatibility notes are in [macOS usage and build instructions](docs/macOS.md). WeChat Channels requires a compatible local service.
+The macOS build targets macOS 14 or later (Apple silicon `arm64` and Intel `x86_64`), bundling FFmpeg, offline SenseVoice + Silero VAD ASR models, and a built-in pure-Python WeChat Channels helper (with selective PAC routing, Clash upstream proxy chaining, and Keychain Root CA installation). See [macOS usage and build instructions](docs/macOS.md).
 
 ## Download & Install (Windows)
 

@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import wx_launch
 
 
+@unittest.skipUnless(sys.platform.startswith('win'), 'Windows wx_channel launcher')
 class StartHelperTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

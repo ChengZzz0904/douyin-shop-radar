@@ -7,20 +7,31 @@ on:
 
 jobs:
   test-and-audit:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+            python-version: "3.11"
+          - os: macos-14
+            name: macOS
+            python-version: "3.12"
+    name: Test & Audit (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Install core Python dependencies
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Install core & test Python dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt cryptography websockets
 
       - name: Run privacy & secret cleanliness audit
         run: python packaging/audit_clean.py
@@ -36,13 +47,25 @@ jobs:
           python webapp/test_updater.py
           python webapp/test_window_geometry.py
           python webapp/test_workspace.py
+          python webapp/test_phase4_providers_health.py
+          python webapp/test_local_asr.py
+          python webapp/test_macos.py
+          python webapp/test_wx_helper_macos.py
           python webapp/test_wechat_finder.py
           python webapp/test_wx_launch.py
+
+      - name: Check macOS packaging script syntax
+        if: runner.os == 'macOS'
+        run: |
+          bash -n packaging/build_macos.sh
+          python -m py_compile macos_app.py packaging/check_macos.py webapp/wx_helper_macos.py
 
       - name: Run JavaScript syntax & submission tests
         run: |
           node --check webapp/integration.js
           node --check webapp/design.js
+          node --check webapp/js/health.js
           node --check webapp/js/intel.js
           node --check webapp/js/updater.js
+          node --check webapp/asr_daemon.mjs
           node --test webapp/test_submission.cjs

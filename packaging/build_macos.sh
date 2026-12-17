@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin ]] || { echo '需要在 macOS 上构建' >&2; exit 1; }
-arch=$(python -c 'import platform, playwright, webview, PyInstaller; print(platform.machine())')
+arch=$(python -c 'import platform, playwright, webview, PyInstaller, cryptography; print(platform.machine())')
+version="${VIDEOHOT_VERSION:-$(python -c 'import sys; sys.path.insert(0, "webapp"); from app_meta import APP_VERSION; print(APP_VERSION)')}"
+export VIDEOHOT_VERSION="$version"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 case "$arch" in
     arm64) cpu=arm64; sherpa=1.13.2 ;;
@@ -76,10 +78,13 @@ app="dist/$arch/VideoHot.app"
 python packaging/check_macos.py "$app" "$arch"
 codesign --verify --deep --strict --verbose "$app"
 VCA_DATA_DIR="$stage/smoke" "$app/Contents/MacOS/VideoHot" --yt-dlp-worker --version
+# Verify macOS Channels helper bridge assets are bundled inside the app
+fw="$app/Contents/Frameworks"
+test -f "$fw/webapp/wx_helper_assets/api_client.js"
+test -f "$fw/webapp/wx_helper_assets/core.js"
 # The model's reference recording stays outside the app. Exercise VAD (>25 s)
 # with the actual packaged Node, native addon, model and FFmpeg.
 tar -xOf "$cache/$sv.tar.bz2" "$sv/test_wavs/zh.wav" > "$stage/zh.wav"
-fw="$app/Contents/Frameworks"
 "$fw/runtime/ffmpeg/ffmpeg" -y -v error -stream_loop 6 -i "$stage/zh.wav" -af apad=pad_dur=1 -ar 16000 -ac 1 "$stage/long.wav"
 python -c 'import json,sys; print(json.dumps({"id":1,"wav":sys.argv[1]}))' "$stage/long.wav" | \
     VCA_ASR_MODELS_DIR="$PWD/$fw/runtime/models" VCA_LOCAL_ASR_DIR="$PWD/$fw/runtime/local-asr" \
@@ -89,10 +94,22 @@ result = json.loads(sys.stdin.readlines()[-1])
 if result.get("segments") != 7 or result["text"].count("开放时间") != 7:
     sys.exit(f"离线转写检查失败 {result}")
 print("离线转写检查通过，7 段样音均正确识别句首")'
+mkdir -p release
+zip_out="release/VideoHot-v${version}-macos-${arch}.zip"
+rm -f "$zip_out"
+ditto -c -k --keepParent "$app" "$zip_out"
 dmg=$(mktemp -d "$stage/dmg.XXXXXXXX")
 trap 'rm -rf "$dmg"' EXIT
 ln -s /Applications "$dmg/Applications"
 ditto "$app" "$dmg/VideoHot.app"
-image="dist/VideoHot-macOS-$arch.dmg"
-hdiutil create -ov -format UDZO -volname VideoHot -srcfolder "$dmg" "$image"
+image="release/VideoHot-v${version}-macos-${arch}.dmg"
+rm -f "$image"
+for attempt in 1 2 3; do
+    if hdiutil create -ov -format UDZO -volname VideoHot -srcfolder "$dmg" "$image"; then
+        break
+    fi
+    [[ $attempt -lt 3 ]] || exit 1
+    sleep 3
+done
 hdiutil verify "$image"
+shasum -a 256 "$zip_out" "$image"

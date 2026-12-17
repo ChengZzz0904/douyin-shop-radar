@@ -60,3 +60,7 @@ class LocalASRTests(unittest.TestCase):
             with patch.object(local_asr, 'run', side_effect=worker):
                 self.assertEqual(local_asr.transcribe(Path('media'), Path(temp), {'local_asr_engine': 'funasr'}, Mock()), ('saved', '本地 FunASR'))
             self.assertEqual(list(Path(temp).iterdir()), [])
+
+
+if __name__ == '__main__':
+    unittest.main()
