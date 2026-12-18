@@ -6,7 +6,7 @@
 
 ## 下载
 
-- **Mac（只支持 Apple 芯片，macOS 14 及以上）**：到 [Releases](https://github.com/ChengZzz0904/douyin-shop-radar/releases/latest) 下载 `抖店对标雷达-v1.1.1-macos-arm64.dmg`，可以用同页的 `SHA256SUMS.txt` 核对文件。
+- **Mac（只支持 Apple 芯片，macOS 14 及以上）**：到 [Releases](https://github.com/ChengZzz0904/douyin-shop-radar/releases/latest) 下载 `douyin-shop-radar-v1.1.1-macos-arm64.dmg`（抖店对标雷达安装包），可以用同页的 `SHA256SUMS.txt` 核对文件。
 - **Windows**：还在测，暂不提供。
 - 第一次打开如果提示「无法验证开发者」：去 系统设置 → 隐私与安全性 → 点「仍要打开」。
 
