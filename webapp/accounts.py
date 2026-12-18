@@ -28,6 +28,7 @@ import channels_intel
 import job_runner
 import media_store
 import app_paths
+import douyin_fetch
 import providers
 import radar_scheduler
 from library_assets import Assets
@@ -537,6 +538,24 @@ def douyin_command():
     return [str(runtime), str(HERE / 'douyin_fetch.py')]
 
 
+class DouyinError(ValueError):
+    """抖店对标雷达（12-18）：带上错误类别（bad_link / login_expired / not_logged_in / app_error / temporary），
+    前端按类别决定出不出「去扫码登录」，不再看文字里有没有 Cookie。"""
+
+    def __init__(self, message, code=''):
+        super().__init__(message)
+        self.code = str(code or '')
+
+
+NOT_LOGGED_IN_MSG = '还没登录抖音：先到「连接与设置 → 抖音」点「扫码登录抖音」'
+
+
+def douyin_cwd():
+    """抖音采集子进程的工作目录：软件自己的可写数据目录。
+    双击打开的软件工作目录是 /，Windows 装在 Program Files 也不可写；f2 一导入就往 ./logs 写。"""
+    return douyin_fetch.worker_data_dir()
+
+
 def douyin_call(config, timeout=25):
     cmd = douyin_command()
     try:
@@ -544,6 +563,7 @@ def douyin_call(config, timeout=25):
             cmd,
             input=json.dumps(config, ensure_ascii=False),
             text=True, encoding='utf-8', capture_output=True, timeout=timeout,
+            cwd=douyin_cwd(),
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
     except subprocess.TimeoutExpired as exc:
@@ -552,43 +572,44 @@ def douyin_call(config, timeout=25):
     try:
         result = json.loads(line)
     except Exception as exc:
-        raise ValueError('抖音采集程序未返回有效结果') from exc
+        douyin_fetch.log_worker_error(RuntimeError(f'worker 没返回 JSON，退出码 {proc.returncode}：{(proc.stderr or "")[-1500:]}'),
+                                      str(config.get('action') or ''))
+        raise DouyinError(douyin_fetch.LOCAL_FAIL_MSG, 'app_error') from exc
     if result.get('error'):
-        raise ValueError(result['error'])
+        raise DouyinError(result['error'], result.get('error_code', ''))
     return result
 
 
+def resolve_douyin_source(raw_source):
+    """返回 (remote_id, 主页链接, 提示)。电脑版主页链接本地直接认；短链接、单条视频交给 worker 去跟。"""
+    kind, value = douyin_fetch.classify_douyin_link(raw_source)
+    if kind == 'user':
+        return value, 'https://www.douyin.com/user/' + value, ''
+    cookie_val = str(settings().get('douyin_cookie', '') or '').strip()
+    resolved = douyin_call({'action': 'resolve_url', 'url': str(raw_source or '').strip(), 'cookie': cookie_val}, timeout=40)
+    remote = resolved['remote_id']
+    return remote, 'https://www.douyin.com/user/' + remote, str(resolved.get('note') or '')
+
+
 def parse_douyin_source(raw_source):
-    text = str(raw_source or '').strip()
-    match = re.search(r'https?://(?:www\.|m\.|v\.)?douyin\.com/[^\s"\'<>]+', text, re.I)
-    url = match.group(0) if match else text
-    parsed = urlparse(url)
-    host = (parsed.hostname or '').lower()
-    if host not in ('www.douyin.com', 'douyin.com', 'm.douyin.com', 'v.douyin.com'):
-        raise ValueError('请粘贴浏览器中的抖音主页完整链接：https://www.douyin.com/user/…')
-    found = re.search(r'/user/(MS4[\w.-]+)', parsed.path or '')
-    if found:
-        remote = found[1]
-        return remote, 'https://www.douyin.com/user/' + remote
-    if host == 'v.douyin.com':
-        resolved = douyin_call({'action': 'resolve_url', 'url': url}, timeout=15)
-        remote = resolved['remote_id']
-        return remote, 'https://www.douyin.com/user/' + remote
-    raise ValueError('需要账号主页链接，不能使用单条视频链接')
+    remote, source, _note = resolve_douyin_source(raw_source)
+    return remote, source
 
 
 def resolve_douyin_profile(raw_source, cookie=None):
+    douyin_fetch.classify_douyin_link(raw_source)  # 先查链接（不联网）：链接不对就说链接不对，不扯登录
     cookie_val = (settings().get('douyin_cookie', '') if cookie is None else cookie) or ''
     cookie_val = str(cookie_val).strip()
     if not cookie_val:
-        raise ValueError('尚未配置抖音 Cookie，请先在「连接与设置」中粘贴保存')
-    return douyin_call({'action': 'profile', 'url': str(raw_source or '').strip(), 'cookie': cookie_val}, timeout=40)
+        raise DouyinError(NOT_LOGGED_IN_MSG, 'not_logged_in')
+    return douyin_call({'action': 'profile', 'url': str(raw_source or '').strip(), 'cookie': cookie_val}, timeout=75)
 
 
 def douyin_events(config):
     cmd = douyin_command()
     with subprocess.Popen(cmd, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,encoding='utf-8',
+            cwd=douyin_cwd(),
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
         timer = threading.Timer(600 * len(config['accounts']), process.kill)
         timer.start()
@@ -948,7 +969,8 @@ def register(app, load_config, notes, llm, vca):
 
     @api.errorhandler(ValueError)
     def invalid(exc):
-        return jsonify(ok=False, error=str(exc)), 400
+        code = getattr(exc, 'code', '')
+        return jsonify(ok=False, error=str(exc), **({'error_code': code} if isinstance(code, str) and code else {})), 400
 
     def account(aid):
         with connect() as db:
@@ -1226,23 +1248,27 @@ def register(app, load_config, notes, llm, vca):
         remote = str(body.get('remote_id') or '').strip()
         avatar = str(body.get('avatar') or '').strip()
         raw_name = str(body.get('name') or '').strip()[:100]
+        note = ''
         if platform == 'douyin':
             if not raw_name:
                 try:
                     prof = resolve_douyin_profile(source)
                 except ValueError as exc:
-                    err = str(exc)
-                    if any(k in err for k in ('主页链接', '完整链接', '单条视频')):
+                    code = getattr(exc, 'code', '')
+                    if code in ('bad_link', 'login_expired'):
                         raise
-                    raise ValueError(f'未能自动匹配账号名称（{err}），请先保存有效 Cookie 或手动填写「账号名称 / 备注」') from exc
+                    if code == 'not_logged_in':
+                        raise DouyinError(f'{NOT_LOGGED_IN_MSG}，或者手动填写「账号名称 / 备注」再保存', code) from exc
+                    raise DouyinError(f'未能自动匹配账号名称（{exc}），可以手动填写「账号名称 / 备注」再保存', code) from exc
                 remote = prof['remote_id']
                 source = prof['source']
+                note = str(prof.get('note') or '')
                 name = str(prof.get('name') or '').strip()[:100]
                 if not name:
                     raise ValueError('未能自动获取抖音账号名称，请手动填写「账号名称 / 备注」')
                 avatar = avatar or str(prof.get('avatar') or '').strip()
             else:
-                remote, source = parse_douyin_source(source)
+                remote, source, note = resolve_douyin_source(source)
                 name = raw_name
         elif platform == 'channels':
             if not remote:
@@ -1258,7 +1284,7 @@ def register(app, load_config, notes, llm, vca):
               ON CONFLICT(platform,remote_id) DO UPDATE SET name=excluded.name,category=excluded.category,
                 avatar=CASE WHEN excluded.avatar<>'' THEN excluded.avatar ELSE accounts.avatar END''',
               (aid, platform, remote, name, category, source, avatar))
-        return jsonify(ok=True, id=aid)
+        return jsonify(ok=True, id=aid, note=note)
 
     @api.patch('/api/library/accounts/<aid>')
     def edit(aid):

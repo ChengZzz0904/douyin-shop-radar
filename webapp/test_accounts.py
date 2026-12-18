@@ -428,7 +428,8 @@ class AccountTests(unittest.TestCase):
         # 1. Missing cookie fails cleanly on resolve & test-cookie
         r_no_cookie = self.client.post('/api/library/douyin/resolve', json={'url': 'https://www.douyin.com/user/MS4wLjABAAAA_demo'})
         self.assertEqual(r_no_cookie.status_code, 400)
-        self.assertIn('Cookie', r_no_cookie.json['error'])
+        self.assertIn('扫码登录抖音', r_no_cookie.json['error'])  # 抖店对标雷达 12-18：扫码为主，不再叫人贴 Cookie
+        self.assertEqual(r_no_cookie.json['error_code'], 'not_logged_in')
 
         r_test_empty = self.client.post('/api/library/douyin/test-cookie', json={})
         self.assertEqual(r_test_empty.status_code, 400)
@@ -438,7 +439,8 @@ class AccountTests(unittest.TestCase):
             'platform': 'douyin', 'source': 'https://www.douyin.com/user/MS4wLjABAAAA_demo'
         })
         self.assertEqual(r_add_no_name.status_code, 400)
-        self.assertIn('未能自动匹配账号名称', r_add_no_name.json['error'])
+        self.assertIn('扫码登录抖音', r_add_no_name.json['error'])
+        self.assertIn('手动填写「账号名称 / 备注」', r_add_no_name.json['error'])
 
         # 2. Save cookie -> resolve and auto-fill name + avatar
         self.client.post('/api/library/settings', json={'douyin_cookie': 'sessionid=demo'})

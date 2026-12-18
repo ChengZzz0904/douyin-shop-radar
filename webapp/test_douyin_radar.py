@@ -291,5 +291,344 @@ class PlainWordsTests(unittest.TestCase):
         self.assertRegex(css, r'\.aside-meta-dot \{ white-space: nowrap;')
 
 
+# ======== 12-18 Leon 卡住：「我添加对标账号……他说抖音采集失败，检查 Cookie，我登上了都」 ========
+# 真因：双击打开的软件工作目录是 /，f2 一导入就往 ./logs 写 → OSError → 兜底说成「检查 Cookie」。
+# 顺带：链接解析单独兜住，链接不对说链接不对；只有 test_cookie 真没过才叫人重新扫码。
+
+import errno  # noqa: E402
+import os  # noqa: E402
+import sys  # noqa: E402
+
+import douyin_fetch  # noqa: E402
+
+TARGET = 'MS4wLjABAAAAkiKwiTargetUser'  # 带 i、k：防「re.I + 非 ASCII 反向字符类」把链接截断
+SHARER = 'MS4wLjABAAAAsharerSelf'
+AUTHOR = 'MS4wLjABAAAAvideoAuthor'
+VIDEO_ID = '7698981941239975218'
+PHONE_SHARE = f'8- 长按复制此条消息，打开抖音搜索，查看TA的更多作品。 https://v.douyin.com/ltYVXpRHNMM/ 9@5.com :3pm'
+SHARE_USER_LOCATION = (f'https://www.iesdouyin.com/share/user/{TARGET}?iid=x&from_ssr=1&sec_uid={TARGET}'
+                       f'&ecom_share_track_params=%7B%22secuid%22:%22{SHARER}%22,%22is_ec_shopping%22:%221%22%7D')
+SHARE_PAGE = ('<html><script>window._ROUTER_DATA = ' + json.dumps({'loaderData': {'video_layout': None, 'video_(id)/page': {
+    'videoInfoRes': {'item_list': [{'aweme_id': VIDEO_ID, 'author': {'nickname': '作者', 'sec_uid': AUTHOR}}]}}}})
+    + '</script></html>')
+
+
+def fake_http(test, routes):
+    """把 douyin_fetch 的联网换成假返回。routes: {(host, path 前缀): httpx.Response 或 异常}。"""
+    import httpx
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        for (host, prefix), answer in routes.items():
+            if request.url.host == host and request.url.path.startswith(prefix):
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+        raise AssertionError(f'不该去请求 {request.url}')
+
+    test.enterContext(patch.object(douyin_fetch, '_http_client',
+                                   lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)))
+    return seen
+
+
+def redirect(location):
+    import httpx
+    return httpx.Response(302, headers={'Location': location})
+
+
+def resolve(text, cookie=''):
+    import asyncio
+    return asyncio.run(douyin_fetch.resolve_douyin_target(text, cookie))
+
+
+class LinkResolveTests(unittest.TestCase):
+    """四种链接各一条：电脑版主页、手机分享整段文字、单条视频、解析不了的（含抖店链接）。"""
+
+    def assert_link_error(self, text, *must):
+        with self.assertRaises(douyin_fetch.DouyinLinkError) as ctx:
+            resolve(text)
+        msg = str(ctx.exception)
+        self.assertEqual(ctx.exception.code, 'bad_link')
+        self.assertNotIn('Cookie', msg, '链接不对跟登录无关，不许往 Cookie 上带')
+        self.assertIn(douyin_fetch.LINK_HINT, msg, '要教人怎么复制主页链接')
+        for word in must:
+            self.assertIn(word, msg)
+        return msg
+
+    def test_1_desktop_profile_link_needs_no_network(self):
+        fake_http(self, {})  # 一联网就报错
+        self.assertEqual(resolve(f'https://www.douyin.com/user/{TARGET}?from_tab_name=main&vid={VIDEO_ID}'), (TARGET, ''))
+
+    def test_2_phone_share_text_follows_one_hop_and_skips_sharer_secuid(self):
+        seen = fake_http(self, {('v.douyin.com', '/'): redirect(SHARE_USER_LOCATION)})
+        self.assertEqual(resolve(PHONE_SHARE), (TARGET, ''), '只认路径里的号，ecom 参数里的是分享人自己')
+        self.assertEqual(len(seen), 1, '跳一次就够，不去请求主页本身')
+        seen.clear()
+        self.assertEqual(resolve('https://v.douyin.com/AbCkI9/复制此链接，打开抖音'), (TARGET, ''), '链接后面紧跟中文也要切开')
+        self.assertEqual(seen, ['https://v.douyin.com/AbCkI9/'])
+
+    def test_3_single_video_link_switches_to_author(self):
+        import httpx
+        fake_http(self, {('v.douyin.com', '/'): redirect(f'https://www.iesdouyin.com/share/video/{VIDEO_ID}/?from_ssr=1&sec_uid={SHARER}'),
+                         ('www.iesdouyin.com', f'/share/video/{VIDEO_ID}'): httpx.Response(200, text=SHARE_PAGE)})
+        for text in (f'https://www.douyin.com/video/{VIDEO_ID}', 'https://v.douyin.com/5iWDBlJGS68/',
+                     f'https://www.douyin.com/jingxuan?modal_id={VIDEO_ID}'):
+            self.assertEqual(resolve(text), (AUTHOR, douyin_fetch.VIDEO_SWITCHED_NOTE), text)
+        self.assertEqual(douyin_fetch.VIDEO_SWITCHED_NOTE, '已换成这条视频的作者')
+
+    def test_3b_video_without_author_gets_link_hint(self):
+        import httpx
+        fake_http(self, {('www.iesdouyin.com', '/share/'): httpx.Response(200, text='<html>没有数据</html>')})
+        self.assert_link_error(f'https://www.douyin.com/video/{VIDEO_ID}', '单条视频')
+
+    def test_4_unresolvable_links_say_not_a_profile(self):
+        import httpx
+        fake_http(self, {('v.douyin.com', '/shop'): redirect('https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=1'),
+                         ('v.douyin.com', '/dead'): httpx.Response(200, text='<html>链接已失效</html>'),
+                         ('v.douyin.com', '/down'): httpx.ConnectError('network down')})
+        self.assert_link_error('https://v.douyin.com/shop1/', '不是账号主页', '抖店店铺链接、商品链接不行')
+        self.assert_link_error('https://v.douyin.com/dead1/', '不是账号主页')
+        self.assert_link_error('https://v.douyin.com/down1/', '没打开')
+        self.assert_link_error('https://haohuo.jinritemai.com/views/product/item2?id=3', '抖店店铺链接、商品链接不行')
+        self.assert_link_error('dy_shop_123', '只填抖音号')
+        self.assert_link_error(f'https://www.douyin.com/user/self', '不是账号主页')
+
+    def test_worker_reports_link_error_with_code_not_cookie(self):
+        import asyncio
+        import httpx
+        fake_http(self, {('v.douyin.com', '/'): httpx.Response(200, text='')})
+        with patch.object(douyin_fetch, '_fetch_profile_fast', side_effect=AssertionError('链接没过不该去拉资料')):
+            with self.assertRaises(douyin_fetch.DouyinLinkError):
+                asyncio.run(douyin_fetch.fetch({'action': 'profile', 'url': 'https://v.douyin.com/x1/', 'cookie': 'sessionid=a'}))
+
+
+class _FakeSession:
+    test_cookie_error = None
+
+    def __init__(self, cookie):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def fetch_profile(self, uid):
+        raise ValueError('未能读取到抖音账号昵称，请检查 Cookie 是否有效或主页链接是否正确')
+
+    async def test_cookie(self, uid):
+        if self.test_cookie_error:
+            raise self.test_cookie_error
+        return {'ok': True, 'valid': True}
+
+
+class LoginDecisionTests(unittest.TestCase):
+    """只有 test_cookie 真没过才叫人重新扫码。"""
+
+    def run_profile(self, test_cookie_error):
+        import asyncio
+        import douyin_browser
+
+        async def no_fast(cfg, uid):
+            return None
+
+        session = type('S', (_FakeSession,), {'test_cookie_error': test_cookie_error})
+        with patch.object(douyin_fetch, '_fetch_profile_fast', no_fast), patch.object(douyin_browser, 'DouyinBrowserSession', session):
+            return asyncio.run(douyin_fetch.fetch({'action': 'profile', 'url': f'https://www.douyin.com/user/{TARGET}', 'cookie': 'sessionid=a'}))
+
+    def test_login_really_broken_says_scan_again(self):
+        with self.assertRaises(douyin_fetch.DouyinLoginError) as ctx:
+            self.run_profile(ValueError('抖音登录过期了'))
+        self.assertEqual(ctx.exception.code, 'login_expired')
+        self.assertIn('扫码登录抖音', str(ctx.exception))
+
+    def test_login_fine_does_not_mention_login(self):
+        with self.assertRaises(ValueError) as ctx:
+            self.run_profile(None)
+        self.assertNotIsInstance(ctx.exception, douyin_fetch.DouyinLoginError)
+        self.assertNotIn('扫码', str(ctx.exception))
+        self.assertNotIn('Cookie', str(ctx.exception))
+        self.assertIn('手动填', str(ctx.exception))
+
+
+class ReadOnlyCwdTests(unittest.TestCase):
+    """真因那条：工作目录不可写（双击打开是 /，Windows 装在 Program Files），短链接那条路不能因为写文件失败报错。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name) / 'data'
+        self.data.mkdir()
+        self.ro = Path(tmp.name) / 'readonly'
+        self.ro.mkdir()
+        self.ro.chmod(0o555)
+        self.addCleanup(self.ro.chmod, 0o755)
+        if os.access(self.ro, os.W_OK):
+            self.skipTest('当前用户无视只读权限（root），测不了')
+
+    def run_worker(self, body):
+        script = (
+            'import sys, json, httpx\n'
+            f'sys.path.insert(0, {str(HERE)!r})\n'
+            'import douyin_fetch\n' + body)
+        env = {**os.environ, 'VCA_DATA_DIR': str(self.data)}
+        proc = subprocess.run([sys.executable, '-c', script], cwd=self.ro, env=env, input='', text=True,
+                              capture_output=True, encoding='utf-8', timeout=60)
+        return proc, [json.loads(x) for x in proc.stdout.splitlines() if x.startswith('{')]
+
+    def test_short_link_resolves_in_read_only_cwd(self):
+        body = (
+            'def handler(req):\n'
+            f'    return httpx.Response(302, headers={{"Location": {SHARE_USER_LOCATION!r}}})\n'
+            'douyin_fetch._http_client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)\n'
+            'import io\n'
+            f'sys.stdin = io.StringIO(json.dumps({{"action": "resolve_url", "url": {PHONE_SHARE!r}}}))\n'
+            'douyin_fetch.main()\n'
+            'import importlib.util\n'
+            'if importlib.util.find_spec("f2"):\n'
+            '    import f2.log.logger  # f2 一导入就往 ./logs 写；切到数据目录后不能再炸\n'
+            'import os\n'
+            'print(json.dumps({"cwd": os.getcwd(), "f2_logs_in_data": os.path.isdir("logs")}))\n')
+        proc, lines = self.run_worker(body)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-1500:])
+        self.assertEqual(lines[0].get('remote_id'), TARGET, lines)
+        self.assertEqual(Path(lines[1]['cwd']).resolve(), self.data.resolve(), 'worker 自己切到数据目录')
+
+    def test_f2_import_really_breaks_in_read_only_cwd(self):
+        """反证：不切目录时 f2 确实会炸——证明上一条测到了真问题。"""
+        import importlib.util
+        if not importlib.util.find_spec('f2'):
+            self.skipTest('没装 f2')
+        proc, _ = self.run_worker('import f2.log.logger\n')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertRegex(proc.stderr, r'(PermissionError|OSError|Read-only)')
+
+    def test_douyin_call_and_events_get_writable_cwd(self):
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen['run'] = kw.get('cwd')
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true}', stderr='')
+
+        def fake_popen(cmd, **kw):
+            seen['popen'] = kw.get('cwd')
+            raise RuntimeError('stop')
+
+        old = os.getcwd()
+        os.chdir(self.ro)  # 模拟双击打开：主进程工作目录不可写
+        self.addCleanup(os.chdir, old)
+        with patch.dict(os.environ, {'VCA_DATA_DIR': str(self.data)}), \
+                patch.object(accounts, 'douyin_command', return_value=['worker']), \
+                patch.object(accounts.subprocess, 'run', fake_run), patch.object(accounts.subprocess, 'Popen', fake_popen):
+            accounts.douyin_call({'action': 'resolve_url', 'url': 'x'})
+            with self.assertRaises(RuntimeError):
+                next(accounts.douyin_events({'accounts': [{'id': 1}]}))
+        for key in ('run', 'popen'):
+            self.assertTrue(seen.get(key), f'{key} 没指定 cwd')
+            self.assertTrue(os.access(seen[key], os.W_OK), f'{key} 的 cwd 不可写：{seen[key]}')
+            self.assertEqual(Path(seen[key]).resolve(), self.data.resolve())
+
+    def test_local_errors_never_blamed_on_cookie_and_go_to_log(self):
+        with patch.dict(os.environ, {'VCA_DATA_DIR': str(self.data)}):
+            res = douyin_fetch.unexpected_error_result(OSError(errno.EROFS, 'Read-only file system: logs sessionid=SECRET9'), 'resolve_url')
+            self.assertEqual(res['error'], douyin_fetch.LOCAL_FAIL_MSG)
+            self.assertEqual(res['error_code'], 'app_error')
+            self.assertNotIn('Cookie', res['error'])
+            self.assertNotIn('OSError', res['error'], '错误类型只进日志，不给用户看')
+            for exc in (PermissionError(13, 'denied'), FileNotFoundError(2, 'x')):
+                self.assertEqual(douyin_fetch.unexpected_error_result(exc)['error_code'], 'app_error')
+            for exc in (TimeoutError(), ConnectionResetError(54, 'reset')):
+                net = douyin_fetch.unexpected_error_result(exc)
+                self.assertEqual(net['error'], douyin_fetch.GENERIC_FAIL_MSG, '网络超时不算软件坏了')
+                self.assertNotIn('Cookie', net['error'])
+        log = (self.data / 'logs' / 'douyin-worker.log').read_text(encoding='utf-8')
+        self.assertIn('OSError', log)
+        self.assertIn('action=resolve_url', log)
+        self.assertNotIn('SECRET9', log, '登录信息打码')
+
+
+class ApiErrorCodeTests(unittest.TestCase):
+    """前端按错误类别出「去扫码登录」按钮，不再看文字里有没有 Cookie。"""
+
+    def setUp(self):
+        DouyinRadarTests.setUp(self)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.enterContext(patch.dict(os.environ, {'VCA_DATA_DIR': tmp.name}))  # worker 日志别写进源码目录
+
+    def test_bad_link_rejected_before_login_check(self):
+        with patch.object(accounts, 'douyin_call', side_effect=AssertionError('不联网就能判')):
+            r = self.client.post('/api/library/douyin/resolve', json={'url': 'https://haohuo.jinritemai.com/views/product/item2?id=3'})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.get_json()['error_code'], 'bad_link')
+        self.assertNotIn('Cookie', r.get_json()['error'])
+
+    def test_not_logged_in_points_to_qr_login(self):
+        r = self.client.post('/api/library/douyin/resolve', json={'url': f'https://www.douyin.com/user/{TARGET}'})
+        self.assertEqual(r.get_json()['error_code'], 'not_logged_in')
+        self.assertIn('扫码登录抖音', r.get_json()['error'])
+
+    def test_worker_error_code_reaches_page(self):
+        self.client.post('/api/library/settings', json={'douyin_cookie': 'sessionid=demo'})
+        out = json.dumps({'error': douyin_fetch.LOGIN_EXPIRED_MSG, 'error_code': 'login_expired'}, ensure_ascii=False)
+        with patch.object(accounts, 'douyin_command', return_value=['worker']), \
+                patch.object(accounts.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout=out, stderr='')):
+            r = self.client.post('/api/library/douyin/resolve', json={'url': PHONE_SHARE})
+        self.assertEqual(r.get_json()['error_code'], 'login_expired')
+        with patch.object(accounts, 'douyin_command', return_value=['worker']), \
+                patch.object(accounts.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, stdout='', stderr='Traceback OSError')):
+            r = self.client.post('/api/library/douyin/resolve', json={'url': PHONE_SHARE})
+        self.assertEqual(r.get_json()['error_code'], 'app_error', 'worker 崩了是软件的错')
+        self.assertNotIn('Cookie', r.get_json()['error'])
+
+    def test_manual_name_with_video_link_saves_author_and_says_so(self):
+        with patch.object(accounts, 'douyin_call', return_value={'ok': True, 'remote_id': AUTHOR, 'note': douyin_fetch.VIDEO_SWITCHED_NOTE}):
+            r = self.client.post('/api/library/accounts', json={'platform': 'douyin', 'name': '对标A', 'source': f'https://www.douyin.com/video/{VIDEO_ID}'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()['note'], '已换成这条视频的作者')
+        item = next(x for x in self.client.get('/api/library/accounts').get_json()['items'] if x['platform'] == 'douyin')
+        self.assertEqual(item['source'], f'https://www.douyin.com/user/{AUTHOR}')
+
+    def test_add_dialog_shows_examples_and_login_button_by_code(self):
+        html = (HERE / 'workspace.html').read_text(encoding='utf-8')
+        dlg = html[html.index('<dialog id="addDialog"'):]
+        dlg = dlg[:dlg.index('</dialog>')]
+        tip = dlg[dlg.index('id="dySourceExamples"'):]
+        tip = tip[:tip.index('</small>')]
+        for word in ('能贴', '主页分享出来的整段文字', 'douyin.com/user/', '不能贴', '抖店店铺链接', '商品链接'):
+            self.assertIn(word, tip)
+        self.assertNotIn("msg.includes('Cookie')", html, '不再看文字里有没有 Cookie')
+        self.assertIn("['login_expired','not_logged_in'].includes(e.code)", html)
+        self.assertIn("err.code=data.error_code||''", html)
+
+
+class LlmFriendlyErrorTests(unittest.TestCase):
+    """AI 接口：DeepSeek 余额为 0 回 402，不许把英文 JSON 甩给用户。不真调付费接口。"""
+
+    def call(self, status, body, provider='deepseek'):
+        import llm
+        fake = SimpleNamespace(status_code=status, text=body, json=lambda: json.loads(body))
+        with patch.object(llm.requests, 'post', return_value=fake) as post:
+            res = llm.test_connection({'provider': provider, 'api_key': 'sk-test'})
+        post.assert_called()
+        return res
+
+    def test_402_no_balance_in_plain_words(self):
+        res = self.call(402, '{"error":{"message":"Insufficient Balance","type":"unknown_error","param":null,"code":"invalid_request_error"}}')
+        self.assertFalse(res['ok'])
+        self.assertIn('这把钥匙没余额了', res['msg'])
+        for w in ('{', 'Insufficient', 'HTTP', 'invalid_request_error'):
+            self.assertNotIn(w, res['msg'])
+
+    def test_other_vendors_no_balance_and_bad_key(self):
+        zhipu = self.call(429, '{"error":{"code":"1113","message":"余额不足或无可用资源包,请充值。"}}', 'zhipu')
+        self.assertIn('这把钥匙没余额了', zhipu['msg'])
+        bad = self.call(401, '{"error":{"message":"Authentication Fails, Your api key is invalid"}}')
+        self.assertIn('钥匙用不了', bad['msg'])
+        self.assertNotIn('{', bad['msg'])
+
+
 if __name__ == '__main__':
     unittest.main()

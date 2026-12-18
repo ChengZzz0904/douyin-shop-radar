@@ -71,17 +71,17 @@ def _run_douyin_worker() -> int:
     """Headless worker entry point used by accounts.py in frozen builds."""
     try:
         import douyin_fetch
-        douyin_fetch.main()
+        douyin_fetch.main()  # main() 一开头先切到可写的数据目录（双击打开时工作目录是 /）
         return 0
     except Exception as exc:
         try:
-            print(
-                json.dumps(
-                    {"error": f"抖音采集进程异常: {exc}", "error_type": type(exc).__name__},
-                    ensure_ascii=False,
-                ),
-                flush=True,
-            )
+            import douyin_fetch
+            result = douyin_fetch.unexpected_error_result(exc, "worker")
+        except Exception:
+            result = {"error": "软件自己出错了，不是登录或链接的问题。关掉软件重新打开再试一次。",
+                      "error_type": type(exc).__name__, "error_code": "app_error"}
+        try:
+            print(json.dumps(result, ensure_ascii=False), flush=True)
         except Exception:
             pass
         return 1

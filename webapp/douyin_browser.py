@@ -403,15 +403,14 @@ class DouyinBrowserSession:
             state = await _inspect_page_state(page)
             if state['has_captcha']:
                 raise ValueError('抖音触发了安全验证，请先在电脑浏览器打开 douyin.com 完成验证后再重新检测')
+            # 抖店对标雷达（12-18）：扫码登录是主入口，失效就叫人重新扫码，不再让人去复制 Cookie
             if post_result is None:
                 if profile_ok:
-                    raise ValueError('浏览器模式已识别账号名，但未能拉取到作品列表，请重新登录抖音并复制完整 Cookie 后保存')
-                raise ValueError('当前 Cookie 已失效或无效，请按下方步骤重新登录抖音并复制完整 Cookie 保存')
+                    raise ValueError('抖音登录只剩一半（能看到账号名，拉不到作品）：到「连接与设置 → 抖音」点「扫码登录抖音」重新扫一次')
+                raise ValueError('抖音登录过期了：到「连接与设置 → 抖音」点「扫码登录抖音」重新扫一次')
             if state['has_login_wall'] or self.meta['sid_guard_expired'] or not self.meta['has_session']:
-                raise ValueError(
-                    '当前 Cookie 的登录态已过期或缺少登录凭证（页面要求重新登录，仅能看首页少量作品无法翻页），'
-                    '请在浏览器重新登录抖音并复制最新完整 Cookie 后覆盖保存'
-                )
+                raise ValueError('抖音登录过期了（页面要求重新登录，只能看到几条作品、翻不了页）：'
+                                 '到「连接与设置 → 抖音」点「扫码登录抖音」重新扫一次')
             return {
                 'ok': True,
                 'valid': True,

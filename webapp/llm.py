@@ -122,6 +122,48 @@ def _empty_reply_error(finish: str, had_reasoning: bool) -> str:
     return "模型返回空内容，未写入笔记，请重试"
 
 
+# ---------------- 接口报错翻成大白话（抖店对标雷达 12-18）----------------
+# 各家「没余额」的说法：DeepSeek 402 Insufficient Balance；OpenAI 429 insufficient_quota；
+# Kimi exceeded_current_quota；通义 Arrearage；智谱 429 code 1113「余额不足」
+_NO_BALANCE_MARKS = ("insufficient balance", "insufficient_balance", "insufficient_quota",
+                     "exceeded_current_quota", "arrearage", "余额不足", "欠费")
+_BAD_KEY_MARKS = ("invalid api key", "invalid_api_key", "incorrect api key", "authentication fails",
+                  "invalid_authentication", "unauthorized", "api key not valid")
+
+
+def _provider_name(provider: str) -> str:
+    if provider not in PROVIDERS or provider == "custom":
+        return "这家接口"
+    return re.split(r"[（(]", PROVIDERS[provider]["label"], maxsplit=1)[0].strip() or "这家接口"
+
+
+def _error_message(body: str) -> str:
+    """取出对方报错里的一句话（不是整段 JSON），给排查用。"""
+    try:
+        data = json.loads(body or "")
+    except ValueError:
+        return ""
+    err = data.get("error") if isinstance(data, dict) else None
+    msg = err.get("message") if isinstance(err, dict) else (err if isinstance(err, str) else (data.get("message") if isinstance(data, dict) else ""))
+    return re.sub(r"\s+", " ", str(msg or "")).strip()[:80]
+
+
+def friendly_http_error(status: int, body: str, provider: str = "") -> str:
+    """把接口的英文 JSON 报错翻成一句人话，界面上不露 JSON。"""
+    name = _provider_name(provider)
+    low = (body or "").lower()
+    if status == 402 or any(m in low for m in _NO_BALANCE_MARKS):
+        return f"这把钥匙没余额了（{name}）：充值后再试，或者在上面换一家有免费额度的（比如智谱 GLM 的 glm-4-flash）"
+    if status == 401 or any(m in low for m in _BAD_KEY_MARKS):
+        return f"这把钥匙用不了（{name} 说钥匙不对或已作废）：重新复制一遍钥匙贴进来"
+    if status == 429:
+        return f"{name} 说请求太频繁了，等一分钟再试"
+    if status >= 500:
+        return f"{name} 那边暂时出错了（{status}），过一会儿再试"
+    said = _error_message(body)
+    return f"{name} 接口没接受这次请求（{status}）：检查一下模型名和接口地址" + (f"（对方原话：{said}）" if said else "")
+
+
 # ---------------- 统一对话调用 ----------------
 def chat(cfg: dict, messages: list, temperature: float = 0.4,
          max_tokens: int = 4096, timeout: int = 180) -> str:
@@ -158,7 +200,7 @@ def chat(cfg: dict, messages: list, temperature: float = 0.4,
             payload["system"] = system
         r = requests.post(url, headers=headers, json=payload, timeout=timeout)
         if r.status_code >= 400:
-            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")
+            raise RuntimeError(friendly_http_error(r.status_code, r.text, provider))
         data = r.json()
         parts = data.get("content", [])
         text = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("type") == "text").strip()
@@ -180,7 +222,7 @@ def chat(cfg: dict, messages: list, temperature: float = 0.4,
             payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
         r = requests.post(url, headers=headers, json=payload, timeout=timeout)
         if r.status_code >= 400:
-            err = f"HTTP {r.status_code}: {r.text[:300]}"
+            err = friendly_http_error(r.status_code, r.text, provider)
             if (not omit_thinking and _supports_thinking_toggle(model)
                     and "thinking" in (r.text or "").lower()):
                 omit_thinking = True
