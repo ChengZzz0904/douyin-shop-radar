@@ -1,5 +1,5 @@
 """抖店对标雷达改动的回归检查：默认分类预置、视频号连接默认关（不装证书、不改代理）；
-12-17 把关官整改：扫码登录、关掉原版自动更新、页面不露黑话、抖音排最前、左下角名字一行。"""
+12-17 复查整改：扫码登录、关掉原版自动更新、页面不露黑话、抖音排最前、左下角名字一行。"""
 import json
 import subprocess
 import tempfile
@@ -291,7 +291,7 @@ class PlainWordsTests(unittest.TestCase):
         self.assertRegex(css, r'\.aside-meta-dot \{ white-space: nowrap;')
 
 
-# ======== 12-18 Leon 卡住：「我添加对标账号……他说抖音采集失败，检查 Cookie，我登上了都」 ========
+# ======== 12-18 用户反馈：添加对标账号报「抖音采集失败，请检查 Cookie」，但其实已经登录 ========
 # 真因：双击打开的软件工作目录是 /，f2 一导入就往 ./logs 写 → OSError → 兜底说成「检查 Cookie」。
 # 顺带：链接解析单独兜住，链接不对说链接不对；只有 test_cookie 真没过才叫人重新扫码。
 

@@ -2,8 +2,8 @@
 # 抖店对标雷达 · Mac 出包：上游 build_macos.sh 出 VideoHot.app → 改名「抖店对标雷达.app」
 # → 和「应用程序」快捷方式、怎么用.txt 一起打成 dmg。出完必须跑 accept_macos_dmg.sh 验收。
 #
-# 用法（仓库根目录；.venv 里装好 requirements-desktop.txt；重活要套闸）：
-#   PATH="$PWD/.venv/bin:$PATH" zsh ~/Claude/工作流库/_共用工具/轻负载/重活 bash packaging/make_radar_dmg.sh [输出目录]
+# 用法（仓库根目录；.venv 里装好 requirements-desktop.txt；很吃 CPU，机器忙时先等）：
+#   PATH="$PWD/.venv/bin:$PATH" bash packaging/make_radar_dmg.sh [输出目录]
 # 输出目录默认 ~/Downloads/抖店对标雷达。峰值占盘约 3G；build/、dist/、release/ 出完可删（能重建）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
