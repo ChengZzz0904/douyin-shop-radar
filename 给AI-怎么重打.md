@@ -16,12 +16,12 @@
 ## Mac 包（本机打）
 
 1. Python 3.12 建 `.venv`，装 `requirements-desktop.txt`。
-2. 重活套闸：`PATH="$PWD/.venv/bin:$PATH" zsh ~/Claude/工作流库/_共用工具/轻负载/重活 bash packaging/make_radar_dmg.sh`（负载高于 12 先等）。它先跑上游 `packaging/build_macos.sh`，再把 `VideoHot.app` 改名 `抖店对标雷达.app`，和「应用程序」快捷方式、`怎么用.txt`（来自 `抖店对标雷达-怎么用-Mac.txt`）一起打成 `~/Downloads/抖店对标雷达/抖店对标雷达-v<版本>-macos-arm64.dmg`。峰值占盘约 3G。
+2. 重活套闸：`PATH="$PWD/.venv/bin:$PATH" zsh ~/Claude/工作流库/_共用工具/轻负载/重活 bash packaging/make_radar_dmg.sh`（负载高于 12 先等）。它先跑上游 `packaging/build_macos.sh`，再把 `VideoHot.app` 改名 `抖店对标雷达.app`，和「应用程序」快捷方式、`怎么用.txt`（来自 `抖店对标雷达-怎么用-Mac.txt`）一起打成 `~/Downloads/抖店对标雷达/抖店对标雷达-v<版本>-macos-arm64.dmg`。峰值占盘约 3G。网慢时（12-18 实测单条连接只有 17–185KB/s，新开的连接各有几百 KB/s）：构建要的 ffmpeg、语音模型包可以先用多段并发（curl -r 分段）下到 `build/macos/cache/`，脚本见到缓存就跳过，照样核 sha256。
 3. 跑上面的验收脚本，过了才交。
 4. 收尾删 `build/`、`dist/`、`release/`（能重建）。
 
 ## Windows 包（GitHub Actions 云端打）
 
 1. 推 main 后：`gh workflow run build-windows.yml -R ChengZzz0904/douyin-shop-radar-build --ref main`，`gh run watch <运行号>` 等它跑完（约 10 分钟；Windows 机器按 2 倍算分钟，私有仓库每月 2000 分钟免费额度，够用）。
-2. 下载：`bash packaging/fetch_windows_artifact.sh <运行号> ~/Downloads/抖店对标雷达/Windows安装包`。不用 `gh run download`（800MB 下到一半常报 unexpected EOF、不能续传）；脚本每轮重新取签名下载地址、curl 断点续传，下完用打包机算的 `windows.sha256` 逐个核对。
+2. 下载：`bash packaging/fetch_windows_artifact.sh <运行号> ~/Downloads/抖店对标雷达/Windows安装包`。不用 `gh run download`（800MB 下到一半常报 unexpected EOF、不能续传）；脚本分 6 段并发、每段每轮重新取签名下载地址、按段续传，拼好后测压缩包，再用打包机算的 `windows.sha256` 逐个核对（最好再和运行日志里打印的值对一遍）。
 3. 旧版本的 Setup.exe、Portable zip 和旧的 sha256 文件删掉。

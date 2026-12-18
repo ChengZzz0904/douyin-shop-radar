@@ -604,6 +604,32 @@ class ApiErrorCodeTests(unittest.TestCase):
         self.assertIn("err.code=data.error_code||''", html)
 
 
+class PackagingScriptTests(unittest.TestCase):
+    """出包脚本的坑：12-18 重打 v1.1.1 时实踩。"""
+    ROOT = HERE.parent
+
+    def test_shell_vars_next_to_chinese_are_braced(self):
+        # bash 在 UTF-8 下会把紧跟的中文字节吃进变量名：「$aid，」→ 变量「aid\xef」未定义，脚本直接退出
+        import re
+        pat = re.compile(r'\$[A-Za-z_][A-Za-z0-9_]*(?=[^\x00-\x7f])')
+        for sh in sorted((self.ROOT / 'packaging').glob('*.sh')):
+            for no, line in enumerate(sh.read_text(encoding='utf-8').splitlines(), 1):
+                if line.lstrip().startswith('#'):
+                    continue
+                self.assertIsNone(pat.search(line), f'{sh.name}:{no} 变量紧跟中文要写成 ${{变量}}：{line.strip()[:80]}')
+
+    def test_acceptance_opens_like_a_double_click(self):
+        sh = (self.ROOT / 'packaging' / 'accept_macos_dmg.sh').read_text(encoding='utf-8')
+        code = '\n'.join(x for x in sh.splitlines() if not x.lstrip().startswith('#'))
+        self.assertIn('open -n --env VCA_DATA_DIR=', code, '要像客户一样双击打开（工作目录是 /）')
+        self.assertNotIn('Contents/MacOS/VideoHot', code, '不许从终端直接跑二进制')
+        self.assertNotIn('osascript', code, '不许按应用名退出：会把用户开着的正式版一起关掉')
+        self.assertIn('https://v.douyin.com/ltYVXpRHNMM/', code, '用真分享链接')
+        doc = (self.ROOT / '给AI-怎么重打.md').read_text(encoding='utf-8')
+        self.assertIn('accept_macos_dmg.sh', doc)
+        self.assertIn('没在真 Windows 上装过', doc)
+
+
 class LlmFriendlyErrorTests(unittest.TestCase):
     """AI 接口：DeepSeek 余额为 0 回 402，不许把英文 JSON 甩给用户。不真调付费接口。"""
 

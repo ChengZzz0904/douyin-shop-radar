@@ -60,16 +60,22 @@ done
 exe=$(ps -o comm= -p "$pid")
 cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
 version=$(curl -fsS -m 5 "http://127.0.0.1:$port/api/app/info" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("version"))')
-echo "进程 $pid：$exe"
-echo "版本 v$version，端口 $port，工作目录：$cwd"
+echo "进程 ${pid}：$exe"
+echo "版本 v${version}，端口 ${port}，工作目录：$cwd"
 [[ "$exe" == "$mnt"/* ]] || { echo "验收不通过：起来的不是 dmg 里这一份" >&2; exit 1; }
 [[ "$cwd" == "/" ]] || echo "注意：工作目录不是 /，和客户双击打开不一样，这次结果不算数" >&2
 
-python3 -I - "$src_db" "$port" <<'PY'
-import json, sqlite3, sys, urllib.request
-src, port = sys.argv[1], sys.argv[2]
-con = sqlite3.connect(f'file:{src}?mode=ro', uri=True)
-row = con.execute("SELECT value FROM settings WHERE key='douyin_cookie'").fetchone()
+python3 -I - "$src_db" "$port" "$work" <<'PY'
+import json, os, shutil, sqlite3, sys, urllib.request
+src, port, work = sys.argv[1], sys.argv[2], sys.argv[3]
+try:  # 只读打开，不碰正式版的库
+    con = sqlite3.connect(f'file:{src}?mode=ro', uri=True)
+    row = con.execute("SELECT value FROM settings WHERE key='douyin_cookie'").fetchone()
+except sqlite3.OperationalError:  # 有的系统 SQLite（macOS 自带 3.51）只读 URI 打不开：读一份副本，副本在临时目录，跑完一起删
+    copy = os.path.join(work, 'source-copy.sqlite3')
+    shutil.copyfile(src, copy)
+    con = sqlite3.connect(copy)
+    row = con.execute("SELECT value FROM settings WHERE key='douyin_cookie'").fetchone()
 con.close()
 if not row or not row[0]:
     sys.exit('这台电脑的正式版还没扫码登录过抖音：先在正式版里扫码一次再验收')
